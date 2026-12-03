@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// Lint the kit itself. Run before every commit to claude-cms.
+//   node scripts/kit-lint.mjs            report
+//   node scripts/kit-lint.mjs --strict   exit 1 on any FAIL
+//   node scripts/kit-lint.mjs --load     show the reading budget per command
+//
+// Checks: every command and skill named anywhere resolves · the always-on file stays small ·
+// each command's reading stays inside the budget · no hidden Unicode instructions in kit files ·
+// skill frontmatter is complete · the deny list keeps the rules that cannot be lost.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+export const ALWAYS_ON_LINES = 200;   // CLAUDE.md is read on every turn
+// Budget for what has to be in context at once: the command, CLAUDE.md, every rule it names, and the
+// largest single skill it names. A command's skills run one phase at a time, so they are not summed.
+export const COMMAND_TOKENS = 8000;
+
+/** Rough token count — 4 characters per token is close enough for a budget. */
+export const tokens = (text) => Math.ceil(text.length / 4);
+
+const read = (rel) => { try { return fs.readFileSync(path.join(KIT, rel), "utf8"); } catch { return ""; } };
+const exists = (rel) => fs.existsSync(path.join(KIT, rel));
+
+function kitFiles(rel = "", out = []) {
+  const full = path.join(KIT, rel);
+  if (!fs.existsSync(full)) return out;
+  for (const e of fs.readdirSync(full, { withFileTypes: true })) {
+    const next = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isSymbolicLink()) continue;
+    if (e.isDirectory()) { if (!/^(node_modules|\.git|dist|\.cms)$/.test(e.name)) kitFiles(next, out); }
+    else if (e.isFile()) out.push(next);
+  }
+  return out;
+}
+
+// Invisible characters that can carry instructions inside a rule file: zero-width marks, bidi
+// overrides and the Unicode tag block. Built from code points so this source stays plain ASCII.
+const HIDDEN_RANGES = [[0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2064], [0x2066, 0x2069], [0xfeff, 0xfeff], [0xe0000, 0xe007f]];
+export const HIDDEN_UNICODE = new RegExp(`[${HIDDEN_RANGES.map(([a, b]) => `\\u{${a.toString(16)}}-\\u{${b.toString(16)}}`).join("")}]`, "u");
+
+/** Skill names the kit actually ships. */
+export function skillNames(root = KIT) {
+  const dir = path.join(root, ".claude/skills");
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((d) => fs.existsSync(path.join(dir, d, "SKILL.md"))) : [];
+}
+
+export function lint() {
+  const F = [];
+  const add = (level, check, detail) => F.push({ level, check, detail });
+  const files = kitFiles();
+
+  // 1 · commands named in CLAUDE.md's Commands section all exist
+  const entry = read("CLAUDE.md");
+  const commandsSection = entry.split(/^## /m).find((s) => s.startsWith("Commands")) || "";
+  const named = [...commandsSection.matchAll(/`\/([a-z-]+)/g)].map((m) => m[1]);
+  const commands = fs.existsSync(path.join(KIT, ".claude/commands")) ? fs.readdirSync(path.join(KIT, ".claude/commands")).filter((f) => f.endsWith(".md")).map((f) => f.replace(/\.md$/, "")) : [];
+  for (const c of new Set(named)) if (!commands.includes(c)) add("FAIL", "command missing", `CLAUDE.md names /${c} but .claude/commands/${c}.md does not exist`);
+  for (const c of commands) if (!named.includes(c)) add("WARN", "command not announced", `/${c} exists but CLAUDE.md's Commands section does not list it`);
+
+  // 2 · every rule and skill referenced from a command or skill resolves
+  const skills = skillNames();
+  for (const rel of files.filter((f) => /^\.claude\/.*\.md$/.test(f))) {
+    const text = read(rel);
+    for (const m of text.matchAll(/`\.claude\/rules\/([a-z-]+\.md)`/g)) if (!exists(`.claude/rules/${m[1]}`)) add("FAIL", "rule missing", `${rel} → .claude/rules/${m[1]}`);
+    for (const line of text.split("\n")) {
+      if (!/\bskills?\b/i.test(line)) continue;
+      for (const m of line.matchAll(/`([a-z][a-z-]{2,})`/g)) {
+        if (skills.includes(m[1]) || /\.(md|mjs|json|ts|tsx)$/.test(m[1]) || m[1].includes("/")) continue;
+        if (/^(cms|sanity|publish|editor|design|build)-/.test(m[1])) add("FAIL", "skill missing", `${rel} → skill ${m[1]} does not exist`);
+      }
+    }
+  }
+
+  // 3 · the always-on file stays small
+  const lines = entry.split("\n").length;
+  if (!entry) add("FAIL", "no entrypoint", "CLAUDE.md is missing");
+  else if (lines > ALWAYS_ON_LINES) add("FAIL", "always-on too long", `CLAUDE.md is ${lines} lines (budget ${ALWAYS_ON_LINES}) — it is read on every turn`);
+
+  // 4 · per-command reading budget
+  const load = {};
+  for (const c of commands) {
+    const rel = `.claude/commands/${c}.md`;
+    const text = read(rel);
+    const always = new Set([rel, "CLAUDE.md"]);
+    for (const m of text.matchAll(/`\.claude\/rules\/([a-z-]+\.md)`/g)) always.add(`.claude/rules/${m[1]}`);
+    const named = new Set();
+    for (const m of text.matchAll(/`([a-z][a-z-]{2,})`/g)) if (skills.includes(m[1])) named.add(`.claude/skills/${m[1]}/SKILL.md`);
+    const base = [...always].reduce((n, r) => n + tokens(read(r)), 0);
+    const biggestSkill = [...named].reduce((n, r) => Math.max(n, tokens(read(r))), 0);
+    const total = base + biggestSkill;
+    const sum = base + [...named].reduce((n, r) => n + tokens(read(r)), 0);
+    load[c] = { total, sum, files: [...always, ...named] };
+    if (total > COMMAND_TOKENS) add("FAIL", "command reads too much", `/${c} needs ~${total} tokens at once (budget ${COMMAND_TOKENS}): ${[...always].join(", ")} + the largest of ${[...named].join(", ") || "no skill"}`);
+  }
+
+  // 5 · hidden Unicode anywhere in the kit's text files
+  for (const rel of files.filter((f) => /\.(md|mjs|json|jsonc|txt)$/.test(f))) {
+    const text = read(rel);
+    if (HIDDEN_UNICODE.test(text)) {
+      const line = text.split("\n").findIndex((l) => HIDDEN_UNICODE.test(l)) + 1;
+      add("FAIL", "hidden unicode", `${rel}:${line} contains zero-width or bidi characters — a known way to hide instructions in a rule file`);
+    }
+  }
+
+  // 6 · skill frontmatter
+  for (const rel of files.filter((f) => /^\.claude\/skills\/[^/]+\/SKILL\.md$/.test(f))) {
+    const folder = rel.split("/")[2];
+    const text = read(rel);
+    const fm = text.startsWith("---") ? text.slice(3, text.indexOf("\n---", 3)) : "";
+    if (!fm) { add("FAIL", "skill frontmatter", `${rel} has no frontmatter`); continue; }
+    const name = (fm.match(/^name:\s*(.+)$/m) || [])[1]?.trim();
+    if (name !== folder) add("FAIL", "skill name", `${rel}: name "${name}" ≠ folder "${folder}"`);
+    if (!/^description:/m.test(fm)) add("FAIL", "skill description", `${rel} has no description — it is what makes the skill findable`);
+  }
+
+  // 7 · the deny list keeps what must never be lost
+  try {
+    const deny = JSON.parse(read(".claude/settings.json")).permissions.deny.join(" ");
+    for (const must of ["git push", "rm -rf", "git reset --hard", "npm audit fix", "gh auth logout", "Read(.env)"]) {
+      if (!deny.includes(must)) add("FAIL", "deny list", `.claude/settings.json no longer denies "${must}"`);
+    }
+  } catch { add("FAIL", "deny list", ".claude/settings.json is missing or has no permissions.deny"); }
+
+  // 8 · shell discipline in the docs: a chained command teaches the wrong habit
+  for (const rel of files.filter((f) => /^\.claude\/(commands|skills)\/.*\.md$/.test(f))) {
+    for (const [i, line] of read(rel).split("\n").entries()) {
+      if (!/&&|\|\||\$\(/.test(line)) continue;
+      if (/npm run .*&&.*npm run/.test(line)) continue;   // documented verify script
+      add("WARN", "chained command in the docs", `${rel}:${i + 1} — one plain command per call`);
+    }
+  }
+
+  return { findings: F, load };
+}
+
+export function render({ findings, load }, { showLoad = false } = {}) {
+  const fails = findings.filter((f) => f.level === "FAIL");
+  const warns = findings.filter((f) => f.level === "WARN");
+  const L = [`kit-lint · FAIL ${fails.length} · WARN ${warns.length}`];
+  for (const f of [...fails, ...warns].slice(0, 20)) L.push(`  ${f.level.padEnd(4)} ${f.check}: ${f.detail}`.slice(0, 200));
+  if (findings.length > 20) L.push(`  … ${findings.length - 20} more`);
+  if (showLoad) {
+    L.push("", `reading per command — at once / whole run (budget ${COMMAND_TOKENS} at once):`);
+    for (const [c, v] of Object.entries(load).sort((a, b) => b[1].total - a[1].total)) L.push(`  /${c.padEnd(16)} ~${String(v.total).padStart(5)} / ${String(v.sum).padStart(5)} tokens · ${v.files.length} file(s)`);
+  }
+  L.push(fails.length ? "Next: fix every FAIL before committing to the kit." : "Next: kit is clean — commit, tag, then node scripts/release-zip.mjs.");
+  return L.join("\n");
+}
+
+const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (invokedDirectly) {
+  const r = lint();
+  console.log(render(r, { showLoad: process.argv.includes("--load") }));
+  const fails = r.findings.filter((f) => f.level === "FAIL").length;
+  process.exitCode = process.argv.includes("--strict") && fails ? 1 : 0;
+}
