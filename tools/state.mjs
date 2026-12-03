@@ -11,6 +11,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { layout, hasCode, codeRoots } from "./lib/paths.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -45,6 +46,14 @@ const LATER = /(at|after) \/publish|after \/test|when created|after phase|exact 
 
 const approved = (state, what) => tableRows(section(state, "Approvals")).some((r) => r[0] && r[0].toLowerCase().includes(what) && r[1]);
 
+/**
+ * A /test Result cell that says the run was clean.
+ * The cell must *be* "clean" — markdown emphasis and surrounding whitespace are stripped first, so
+ * `clean`, ` Clean ` and `**clean**` all pass. A substring test used to let "not clean" through the
+ * publish gate, which made the gate noise.
+ */
+export const isClean = (cell) => String(cell ?? "").replace(/[*_`~]/g, "").trim().toLowerCase() === "clean";
+
 function headSha(root) {
   try { return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
   catch { return null; }
@@ -57,7 +66,7 @@ export function liveRoutes(plan) {
     .map((r) => r[1].replace(/`/g, ""));
 }
 
-function grepPending(root, dir = "src") {
+function grepPending(root, dirs = codeRoots(root)) {
   const hits = [];
   const walk = (rel) => {
     const full = path.join(root, rel);
@@ -71,7 +80,7 @@ function grepPending(root, dir = "src") {
       }
     }
   };
-  walk(dir);
+  for (const dir of [].concat(dirs)) walk(dir);
   return hits;
 }
 
@@ -148,21 +157,34 @@ export function stageStatus(root) {
     S.model = m;
   }
 
+  // Both layouts are accepted: `src/app/…` and `app/…` in the repo root (see lib/paths.mjs).
+  const L = layout(root);
+  const mockDir = L.under("sanity/mock");
+
   { // studio
     const m = [];
     if (!exists(root, "studio")) m.push("studio/ missing");
     else if (!exists(root, "studio/schemaTypes") || !fs.readdirSync(path.join(root, "studio/schemaTypes")).length) m.push("studio/schemaTypes is empty");
-    const mock = exists(root, "src/sanity/mock") ? fs.readdirSync(path.join(root, "src/sanity/mock")).filter((f) => f.endsWith(".json")) : [];
-    if (!mock.length) m.push("no mock fixtures in src/sanity/mock (the site must build with CONTENT_SOURCE=mock)");
+    if (exists(root, "studio/package.json")) {
+      // The Studio defines its own scripts: run from the repo root the Sanity CLI cannot find
+      // studio/sanity.config.ts and stops with ProjectRootNotFoundError (.claude/rules/stack.md).
+      try {
+        const s = JSON.parse(read(root, "studio/package.json")).scripts || {};
+        const missing = ["validate", "typegen"].filter((k) => !s[k]);
+        if (missing.length) m.push(`studio/package.json lacks script(s): ${missing.join(", ")} — npm run studio:* calls them`);
+        else if (!/schema extract/.test(s.typegen)) m.push("studio/package.json typegen must run `sanity schema extract --enforce-required-fields --force` before `typegen generate`");
+      } catch { m.push("studio/package.json is not readable JSON"); }
+    }
+    const mock = exists(root, mockDir) ? fs.readdirSync(path.join(root, mockDir)).filter((f) => f.endsWith(".json")) : [];
+    if (!mock.length) m.push(`no mock fixtures in ${mockDir} (the site must build with CONTENT_SOURCE=mock)`);
     S.studio = m;
   }
 
   { // wire
     const m = [];
-    if (!exists(root, "src/sanity/queries.ts")) m.push("src/sanity/queries.ts missing (one GROQ module)");
-    if (!exists(root, "src/sanity/client.ts")) m.push("src/sanity/client.ts missing");
-    if (!exists(root, "src/app/sitemap.ts")) m.push("src/app/sitemap.ts missing");
-    if (!exists(root, "src/app/robots.ts")) m.push("src/app/robots.ts missing");
+    for (const rel of ["sanity/queries.ts", "sanity/client.ts", "app/sitemap.ts", "app/robots.ts"]) {
+      if (!hasCode(root, rel)) m.push(`${L.under(rel)} missing${rel.endsWith("queries.ts") ? " (one GROQ module)" : ""}`);
+    }
     if (!exists(root, "public/_headers")) m.push("public/_headers missing (a static export ignores next.config headers)");
     S.wire = m;
   }
@@ -183,7 +205,7 @@ export function stageStatus(root) {
   { // test
     const m = [];
     const runs = tableRows(section(state, "Test runs")).filter((r) => r[0]);
-    const clean = runs.filter((r) => /clean/i.test(r[2] || ""));
+    const clean = runs.filter((r) => isClean(r[2]));
     if (!runs.length) m.push("no /test run recorded in STATE.md");
     else if (!clean.length) m.push("no clean /test run recorded");
     else if (sha && !clean.some((r) => (r[1] || "").includes(sha))) m.push(`the clean /test run is not for the current commit (${sha}) — re-run /test`);

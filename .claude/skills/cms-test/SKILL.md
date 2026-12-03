@@ -37,6 +37,14 @@ requests, broken images, render loops, missing viewport meta, wrong `h1` count, 
 off-scale spacing, uneven sibling gaps, overlapping text, small tap targets, oversized images, empty
 image slots, leftover `[[PENDING]]` and `_peer/` references.
 
+What it no longer reports, because each was a false HIGH by the hundred: spacing that comes from a
+declared token (a `clamp()` gutter resolves to a fractional px and is still on the scale — judged per
+property, so a hand-written value on the same element is still caught), content inside a closed
+`<details>`, focus-only hidden links such as a skip link, and elements pinned to the viewport
+(`fixed` / `sticky`), which are measured in different coordinates from everything else. Add
+`--hide-fixed` to keep a sticky header out of the full-page capture; every check still runs against the
+real page.
+
 **Open the screenshots** in `.cms/checks/site/` and write one verdict line per page and width
 (`/about @390: ok | off: <what>`). A JSON number with no screenshot opened is not evidence (this is the
 single most common way a page ships broken).
@@ -45,8 +53,17 @@ single most common way a page ships broken).
 node tools/a11y.mjs --serve out --pages <all routes>
 ```
 
-Pinned local axe. **Serious or critical = BLOCKER.** Then by hand: keyboard path through nav and any
-form, visible focus, labels and inline errors, reduced motion honoured.
+Pinned local axe, run with **reduced motion emulated and after animations settle** — text that fades in
+used to be sampled mid-fade and reported as a contrast failure. **Serious or critical = BLOCKER.** Then
+by hand, on **every** page — axe sees none of these (`code-conventions.md` → Page openings):
+
+- the first section **renders visible** in the static HTML; a page with no hero still has a first
+  screen and must not open blank and fade in
+- every **horizontal rail** (gallery, card row) scrolls with the keyboard alone
+- each control's **accessible name contains its visible text** — "Menu" in the Menu button's name
+- a **snapped rail** has `scroll-padding-inline`, so the first card is not flush to the edge
+- plus: keyboard path through nav and any form, visible focus, labels and inline errors, reduced motion
+  honoured
 
 ## Security and launch readiness
 
@@ -72,9 +89,26 @@ Home + each key route + one collection item:
   BreadcrumbList on nested routes) · NAP matches `siteSettings`
 - multi-language: `hreflang` pairs plus `x-default`, every language URL in the sitemap
 
+## Clicking through the build
+
+```
+npm run serve:out
+```
+
+`out/` at `http://127.0.0.1:4321/` until Ctrl-C, so a person can click every route in a browser. It is
+long-running: **tell the person the command and the URL, do not run it and wait on it.**
+
+**Where "localhost" is:** `127.0.0.1:4321` here, and `localhost:3333` for the Studio preview, are on
+**the machine that runs the command** — the operator's own machine. They are not reachable by anyone
+else and are not a link to send the client. The shareable preview URL comes from `/publish`. Say which
+machine it is in the report, so nobody waits for a URL that was never going to open for them.
+
 ## The editor path (needs the test Sanity project)
 
-On the **free test project** — never a client's real one. An editor must be able to:
+On the **free test project** — never a client's real one, and pointed there by
+`npm --prefix studio run preview` (`sanity-studio` § 6: the two targets are committed, non-secret ids
+in `studio/sanity.config.ts`; seeding is `npm --prefix studio run seed:test`). An editor must be able
+to:
 
 1. create a page, give it a slug, add sections, publish it
 2. reorder two sections and see the new order after the rebuild
@@ -88,6 +122,22 @@ is not a CMS.
 ## Verdict
 
 **BLOCKER** = cannot publish. **HIGH** = fix, or write down why not, before publish. **WARN** = note it.
+
+## What makes a run `clean`
+
+A run is `clean` when **BLOCKER is 0 and every HIGH is either fixed or explained** — and an explained
+HIGH does not stop it being clean. To explain one, write the finding and why it is correct as-is in
+`PLAN.md` → Decisions, and count it in the run's **Explained HIGH** column. Anything else leaves the
+run `not clean`.
+
+What an explanation looks like: a finding the tools cannot judge from outside — a deliberate asymmetry,
+a tap target that is a decorative link inside a sentence, a gap that differs because the last card
+wraps. What it is not: a BLOCKER, an axe serious/critical violation, or a HIGH written off without a
+reason. If you cannot say why it is right, it is not explained — fix it.
+
+Write the **exact word** `clean` or `not clean` in the Result cell. `/publish` matches that cell
+exactly, so "clean (3 explained)" or "mostly clean" reads as not clean and the gate stays shut; the
+counts belong in the HIGH and Explained HIGH columns.
 
 Clean run → write `clean`, the date and the commit SHA into `STATE.md` → Test runs.
 

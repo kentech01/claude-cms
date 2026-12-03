@@ -20,8 +20,12 @@ Standalone, in the repo, deployed separately to `<slug>.sanity.studio`. **Never 
 site's `app/`** — it would ship an editor to every visitor and need indexing rules.
 
 - Dataset `production`, public read.
-- Its own `package.json` with a pinned `sanity` version. Always `npm --prefix studio exec sanity -- …`,
-  never a bare `npx sanity` (that resolves an unpinned version).
+- Its own `package.json` with a pinned `sanity` version, **and its own scripts** (listed in
+  `.claude/rules/stack.md`). Never a bare `npx sanity` — that resolves an unpinned version — and never
+  `npm --prefix studio exec sanity -- …` from the repo root: `--prefix` finds the binary but leaves the
+  working directory at the root, so the CLI cannot see `studio/sanity.config.ts` and stops with
+  `ProjectRootNotFoundError`. A script defined inside `studio/package.json` runs in `studio/`, which is
+  what `npm run studio:validate` and `npm run studio:typegen` call.
 - Create the real cloud project **only after** the model is confirmed. Everything up to that point works
   in mock mode.
 
@@ -33,7 +37,8 @@ One file per type in `studio/schemaTypes/`, exported from an index.
 siteSettings   singleton: name · NAP · phone · whatsapp · email · socials · nav labels · defaultSeo
 page           title · slug (required, unique) · seo · sections[]
 seo            object: title · description · ogImage · noIndex
-<block>Block   one per band archetype from the inventory — fields are that archetype's slots
+<block>Block   one per archetype — the band inventory plus PLAN.md's approved new archetypes;
+               fields are that archetype's slots
 <collection>   only if PLAN.md asks: title · slug · seo · body · media · date
 ```
 
@@ -48,15 +53,18 @@ For every block:
   where an empty value would break the layout.
 - **Images:** `options: { hotspot: true }` and an `alt` field with `Rule.required()`.
 - `icon` and a readable `title` per block, so the "add section" menu reads like the site.
+- **A new archetype's block is no different.** The ones `PLAN.md` → New section archetypes approved get
+  the same slots-only fields, the same preview and the same copy-budget validation, and their component
+  is built from the locked tokens and the existing UI primitives — never a new token, font or icon set.
 
 ## 3 · Types and validation
 
 One plain command each:
 
 - `npm run studio:validate` → schema valid.
-- `npm run studio:typegen` → `sanity schema extract` + `typegen generate`. The generated types are
-  committed. An untyped GROQ result is a BLOCKER: it is how a renamed field becomes a blank section in
-  production instead of a build error.
+- `npm run studio:typegen` → the extract then `typegen generate` (both inside `studio/`, see above).
+  The generated types are committed. An untyped GROQ result is a BLOCKER: it is how a renamed field
+  becomes a blank section in production instead of a build error.
 
 ## 4 · Mock fixtures — the site must build with no cloud project
 
@@ -74,14 +82,39 @@ one failure mode that passes every local check and breaks production.
 
 `studio/scripts/seed.ts` writes the same approved copy into the dataset, so the client's first login
 shows their real site, not an empty list. It reads its write token from the environment at run time and
-never logs it. **No lorem in Sanity** — an editor who sees lorem assumes the site is unfinished.
+never logs it. It takes **`--target=test`** or **`--project=<id>`** on the command line (default: the
+config's client target), so seeding the test project needs no file edit and no `.env`.
+**No lorem in Sanity** — an editor who sees lorem assumes the site is unfinished.
 
-## 6 · UI check
+## 6 · UI check — pointing the Studio at the test project
 
 The Studio UI needs a hosted dataset (Sanity has no offline Studio). Use the **free test project** for
-UI work — never a client's real one. Check: every block appears in "add section" with a readable name,
-previews show real titles, sections drag to reorder, a required field blocks publish with a clear
-message.
+UI work — never a client's real one.
+
+There is no `.env` route to it: settings deny reading `.env*`, and only a script may carry a
+`VAR=value` prefix. So **both targets are committed in `studio/sanity.config.ts`** and a script picks
+one. A project ID and dataset **are not secrets** (the site ships the id as
+`NEXT_PUBLIC_SANITY_PROJECT_ID`), so they belong in the config and in `PLAN.md` → Ops; a **token**
+never is.
+
+```ts
+// studio/sanity.config.ts
+const TARGETS = {
+  client: { projectId: "<client project id>", dataset: "production" },
+  test:   { projectId: "<shared Thrio test project id>", dataset: "production" },
+};
+const target = TARGETS[process.env.SANITY_STUDIO_TARGET === "test" ? "test" : "client"];
+```
+
+`npm --prefix studio run preview` then opens the Studio on the **test** project at
+`localhost:3333` (`build:test` and `seed:test` take the same target; `dev` is the client's own project
+once it exists). Nothing is edited to switch.
+
+Check in the UI: every block appears in "add section" with a readable name, previews show real titles,
+sections drag to reorder, a required field blocks publish with a clear message.
+
+`localhost:3333` and `serve:out`'s `127.0.0.1:4321` are **on the machine running the command** — not a
+URL anyone can be sent. A shareable preview comes from `/publish`.
 
 ## Report (≤ 10 lines)
 

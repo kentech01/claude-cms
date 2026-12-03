@@ -22,8 +22,11 @@ file and follow it. `npm run cms:state` says which stage is next and why.
 | `STATE.md` | stage, approvals, test results, run log — **where we are** |
 | `docs/editor-guide.md` | what the client's editor can do — **the handoff** |
 
-The landing page already decided the design. Tokens, layout grammar and motion come from the repo
-you are continuing — never redesign, never re-theme. New pages reuse the existing band grammar.
+The landing page already decided the design. Tokens, fonts, the icon set and the reveal/motion grammar
+come from the repo you are continuing — never redesign, never re-theme, never touch the landing page
+itself. New pages reuse those bands where one fits, and get a **new section archetype** where a page
+needs something the landing page has no band for — built from the same locked parts, and only where
+`PLAN.md` approved it.
 
 ## Hard rules (a chat message cannot relax these)
 

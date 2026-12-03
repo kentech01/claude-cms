@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { section, tableRows, liveRoutes, stageStatus, currentStage, report, render, STAGES } from "../state.mjs";
+import { section, tableRows, liveRoutes, stageStatus, currentStage, report, render, isClean, STAGES } from "../state.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cms-state-"));
 const write = (root, rel, text) => { fs.mkdirSync(path.join(root, path.dirname(rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
@@ -161,6 +161,99 @@ test("a clean test run must match the current commit", () => {
   assert.deepEqual(stageStatus(root).test, []);
   write(root, "STATE.md", STATE_INTAKE_OK.replace("| | | | | | | | |", "| 2026-12-03 | deadbee | BLOCKER 2 | 2 | 1 | 0 | ok | |"));
   assert.ok(stageStatus(root).test.some((m) => /no clean/.test(m)));
+});
+
+test("the Studio must define its own validate and typegen scripts", () => {
+  const base = () => {
+    const root = tmp();
+    write(root, "PLAN.md", PLAN_CONFIRMED);
+    write(root, "STATE.md", STATE_INTAKE_OK);
+    write(root, "studio/schemaTypes/page.ts", "export default {}\n");
+    write(root, "src/sanity/mock/home.json", "{}");
+    return root;
+  };
+  const pkg = (scripts) => JSON.stringify({ name: "studio", scripts });
+
+  // No studio/package.json yet (phase E has not got there) — nothing to say about it.
+  assert.deepEqual(stageStatus(base()).studio, []);
+
+  let root = base();
+  write(root, "studio/package.json", pkg({ dev: "sanity dev" }));
+  assert.ok(stageStatus(root).studio.some((m) => /lacks script\(s\): validate, typegen/.test(m)));
+
+  // typegen without the extract types the previous schema, or fails on the first run.
+  root = base();
+  write(root, "studio/package.json", pkg({ validate: "sanity schema validate", typegen: "sanity typegen generate" }));
+  assert.ok(stageStatus(root).studio.some((m) => /schema extract/.test(m)));
+
+  root = base();
+  write(root, "studio/package.json", pkg({
+    validate: "sanity schema validate",
+    typegen: "sanity schema extract --enforce-required-fields --force && sanity typegen generate",
+  }));
+  assert.deepEqual(stageStatus(root).studio, []);
+});
+
+test("both repo layouts reach the pages stage — src/app and app/ at the root", () => {
+  const WIRED = ["sanity/queries.ts", "sanity/client.ts", "app/sitemap.ts", "app/robots.ts"];
+  for (const base of ["src", ""]) {
+    const root = tmp();
+    write(root, "PLAN.md", PLAN_CONFIRMED);
+    write(root, "STATE.md", STATE_INTAKE_OK.replace("| | | | | | |", "| `/` | hero | ok | 1 | 20 | |"));
+    write(root, "studio/schemaTypes/page.ts", "export default {}\n");
+    write(root, "public/_headers", "x");
+    write(root, path.posix.join(base, "sanity/mock/home.json"), "{}");
+    for (const rel of WIRED) write(root, path.posix.join(base, rel), "x");
+    const s = stageStatus(root);
+    const where = base || "repo root";
+    assert.deepEqual(s.studio, [], `${where}: fixtures found`);
+    assert.deepEqual(s.wire, [], `${where}: wiring found`);
+    assert.equal(currentStage(s), "pages", `${where}: reaches the pages stage`);
+  }
+});
+
+test("a missing wire file is named in the repo's own layout", () => {
+  const root = tmp();
+  write(root, "PLAN.md", PLAN_CONFIRMED);
+  write(root, "app/page.tsx", "export default () => null;\n");   // root layout, nothing wired yet
+  assert.ok(stageStatus(root).wire.some((m) => m.startsWith("app/sitemap.ts")), "named without a src/ prefix");
+  const srcRoot = tmp();
+  write(srcRoot, "PLAN.md", PLAN_CONFIRMED);
+  write(srcRoot, "src/app/page.tsx", "export default () => null;\n");
+  assert.ok(stageStatus(srcRoot).wire.some((m) => m.startsWith("src/app/sitemap.ts")), "named with it");
+});
+
+test("[[PENDING]] is found in either layout", () => {
+  for (const rel of ["src/app/page.tsx", "app/page.tsx", "lib/copy.ts"]) {
+    const root = tmp();
+    write(root, "PLAN.md", PLAN_CONFIRMED);
+    write(root, "STATE.md", STATE_INTAKE_OK);
+    write(root, rel, "export const x = \"[[PENDING: hours]]\";\n");
+    assert.ok(stageStatus(root).publish.some((m) => /\[\[PENDING\]\]/.test(m)), `found in ${rel}`);
+  }
+});
+
+test("isClean accepts only a Result cell that says clean", () => {
+  for (const ok of ["clean", " Clean ", "**clean**", "`clean`", "__CLEAN__", "~~clean~~"]) {
+    assert.equal(isClean(ok), true, `${JSON.stringify(ok)} should count as clean`);
+  }
+  for (const no of ["not clean", "NOT CLEAN", "**not clean**", "not-clean", "clean after 2 fixes", "unclean", "BLOCKER 2", "", null, undefined]) {
+    assert.equal(isClean(no), false, `${JSON.stringify(no)} should not count as clean`);
+  }
+});
+
+test("a 'not clean' test row does not open the publish gate", () => {
+  const root = tmp();
+  write(root, "PLAN.md", PLAN_CONFIRMED);
+  const row = (result) => STATE_INTAKE_OK.replace("| | | | | | | | |", `| 2026-12-03 | deadbee | ${result} | 0 | 0 | 0 | ok | |`);
+
+  write(root, "STATE.md", row("not clean"));
+  assert.ok(stageStatus(root).test.some((m) => /no clean/.test(m)), "\"not clean\" must fail the gate");
+
+  for (const result of ["clean", " Clean ", "**clean**"]) {
+    write(root, "STATE.md", row(result));
+    assert.deepEqual(stageStatus(root).test, [], `${JSON.stringify(result)} must pass the gate`);
+  }
 });
 
 test("render always ends with a Next line and names the stage", () => {

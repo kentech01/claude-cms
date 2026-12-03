@@ -27,13 +27,14 @@ confirm rather than redo:
 
 ## B · Read the landing site (evidence, not guesses)
 
-Inventory, and write each into `PLAN.md`:
+Inventory, and write each into `PLAN.md`. **Either layout** — `src/app/…` or `app/…` with
+`components/` and `lib/` in the root. Follow the one the repo has; never move files (A7):
 
 | Read | Into PLAN.md |
 |---|---|
-| `src/app/globals.css` / `design/tokens.css` | Tokens — **locked**, do not change |
-| every band/section component (`data-band`, `src/components/blocks/`) | Band inventory → one Sanity block per archetype |
-| `src/content/*.ts` | Copy lock + the mock fixtures' seed data |
+| `app/globals.css` / `design/tokens.css` | Tokens — **locked**, do not change |
+| every band/section component (`data-band`, `components/blocks/`) | Band inventory → one Sanity block per archetype |
+| the approved copy (`content/*.ts` or `lib/*.ts`) | Copy lock + the mock fixtures' seed data |
 | `public/` photos, their slots and aspect ratios | Asset list — `public/` **is** the asset source |
 | root layouts / route groups | Languages and the main language |
 | NAP, phone, WhatsApp, `mailto:`, form target | Conversion, the primary CTA label, and the form inbox |
@@ -55,9 +56,12 @@ and the Ops notes. Log it in `PLAN.md` → Decisions. Commit.
 
 1. Follow `cms-intake`: prefill `PLAN.md` from phase B, then ask **one** message of ≤ 5 numbered
    questions, each with a default in `[brackets]`. "ok" accepts every default, so this message cannot
-   stop the run. Ask only: pages beyond the default seven and their archetypes, whether a collection
+   stop the run. Ask only: the sitemap and the sections per page, whether a collection
    (news / projects / menu / team) is wanted, anything regulated (age gate), the Sanity organisation,
    and whether new copy is coming.
+   **Propose the sections each page needs:** the reused archetype where one fits, a **new** one where
+   none does, listed in `PLAN.md` → New section archetypes so this message approves them. Tokens,
+   fonts, icons and the reveal grammar stay locked; the landing page is never redesigned (D1).
    **Not asked** — phase B answered it: client name, business, primary CTA label, languages, photos,
    form inbox. **Not asked** — a later stage supplies it: the live domain (at `/publish`; build with
    the existing Vercel host as `metadataBase`, recorded as deferred in `PLAN.md`) and the client's
@@ -65,14 +69,16 @@ and the Ops notes. Log it in `PLAN.md` → Decisions. Commit.
    running the project).
    The default sitemap, written without asking: **Home, About, Services, Gallery, Contact, Privacy,
    404** — seven rows, each `live`.
-2. **The content model is confirmed in this message.** No Sanity schema code before the user says ok
+2. **The content model and the new archetype list are confirmed in this message.** No Sanity schema
+   code, and no section outside that list, before the user says ok
    (or accepts the defaults). Set `PLAN.md` status to ✅ Confirmed, fill the intake row in `STATE.md`,
    commit.
 
 ## E · Studio and schema
 
 Follow `sanity-studio`: standalone `studio/`, dataset `production`, `page.sections[]` with one block
-per band archetype from phase B, `siteSettings`, shared `seo`, collections if asked. Then the typed
+per archetype — phase B's bands plus the approved new ones — `siteSettings`, shared `seo`, collections
+if asked. Then the typed
 mock fixtures in `src/sanity/mock/*.json`, seeded from the landing page's own copy — so the whole site
 builds with `npm run build:mock` and no cloud project. `npm run studio:validate` and
 `npm run studio:typegen` clean. Commit.
@@ -86,8 +92,10 @@ the fallback, `sitemap.ts` includes Sanity slugs. Layout, tokens and motion stay
 
 ## G · Build the new pages
 
-Follow `cms-pages` → "New pages": one page per pass, in `PLAN.md` sitemap order, reusing the landing's
-band grammar only. Missing copy → `PendingText`, missing photo → `ImageSlot`, missing fact →
+Follow `cms-pages` → "New pages": one page per pass, in `PLAN.md` sitemap order. Reuse an archetype
+wherever one fits; build a **new** archetype only where `PLAN.md` → New section archetypes approved one,
+from the locked tokens and the existing primitives, each with its own Sanity block, preview and copy
+budget. Missing copy → `PendingText`, missing photo → `ImageSlot`, missing fact →
 `[[PENDING]]`. A channel without its data stays hidden; **with no inbox the form is not built at all**.
 After each page: `npm run verify`, then
 `node tools/check-site.mjs --serve out --pages <that route>` — no BLOCKER. Commit per page and add the

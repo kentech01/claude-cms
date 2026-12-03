@@ -1,5 +1,153 @@
 # Changelog
 
+## 1.2.0 — 2026-12-03
+
+The first run on a real client (Villa Bora, kit 1.1.0) fed back three things: the `/publish` gate was
+noise, every new page came out as the landing page's bands reordered, and `check-site` reported about
+105 HIGH findings of which most were false.
+
+**The `/publish` gate actually gates now**
+
+Two bugs cancelled into "the gate does nothing", so the one check a hurried person cannot talk past was
+not checking anything.
+
+- `tools/state.mjs` matched the `/test` Result cell with `/clean/i.test(...)`, and `"not clean"`
+  contains `"clean"` — so a failed run opened the gate. The cell must now **equal** `clean` once
+  markdown emphasis and whitespace are stripped (`isClean`): `clean`, ` Clean `, `**clean**` pass;
+  `not clean`, `unclean`, `clean after 2 fixes` do not.
+- `tools/preship.mjs` scanned `package-lock.json` for `\bsk[A-Za-z0-9]{20,}\b`, and base64 `integrity`
+  hashes contain `+` and `/`, which make a word boundary in front of a chance "sk". Four BLOCKERs on
+  every lockfile meant **no run could ever be recorded clean**. `sanityTokens()` now skips lockfile
+  `integrity` lines and rejects any match sitting inside a base64 run (no `A-Za-z0-9 + / =` either
+  side). Both rules are needed: a `sha512-sk…` hash has a word boundary in front of it and is only
+  given away by the trailing `+` or `/`. A token-shaped value is still a BLOCKER.
+
+**New pages get their own sections (rules D1, D2, D2a)**
+
+Phase G composed every page from the landing page's band inventory, so About, Services, Gallery and
+Contact came out as the same sections reordered — the one thing a client notices. Reuse is still the
+default and still most of every page; what is new is that a page may now have what it actually needs.
+
+- **Still locked:** tokens (colour, type, spacing, radius, motion), the fonts, the icon set, the shared
+  reveal/motion grammar — and the landing page itself is never redesigned.
+- **Now allowed:** a **new section archetype** per page — service detail list, step/process row,
+  pricing table, FAQ accordion, team grid, hours/location block — built only from the locked tokens and
+  the existing UI primitives, so it still reads as the same site. Each becomes **its own Sanity block**
+  with the same preview and copy-budget validation as the existing ones, and its own `data-band`.
+- **Planned in phase D:** `cms-intake` proposes the sections each page needs, marking each `reuse` or
+  `new`, and lists every new archetype in a separate **`PLAN.md` → New section archetypes** table, so
+  the single intake message approves them. Phase G still **never** builds a section that is not in the
+  approved plan — `cms-pages` → Never is explicit about reused and new alike.
+
+**`check-site` noise: about 105 HIGH, most of them false**
+
+The real findings were buried, and no run could be called clean. Each of these was a whole class:
+
+- **Spacing from a declared token is on the scale**, whatever px it resolves to. A
+  `clamp(1rem, 4.3vw, 3rem)` gutter resolves to 16.813px at 391px — a multiple of nothing. The
+  collector now resolves every spacing token to real px by measuring it (an unregistered custom
+  property reads back as its own text, so a probe element is the only way) and records which properties
+  take their value from a `var()` / `clamp()` declaration. Judged **per property**: a hand-written
+  `padding-bottom: 37px` on a section whose gutter is a token is still reported.
+- **Content inside a closed `<details>`** is not on screen and is no longer measured (its `<summary>`
+  still is).
+- **Focus-only hidden links** — a skip link, `.sr-only` text — are no longer measured as layout. `width:1px`
+  does not apply to an inline `<a>`, so they were reporting real-looking rects.
+- **Elements pinned to the viewport** (`fixed` / `sticky`) are measured in different coordinates from
+  everything else, which invented overlaps and uneven gaps; geometry checks leave them out. Overflow
+  and tap targets still include them, because a fixed header can really overflow and its buttons are
+  real targets. New `--hide-fixed` keeps a sticky header out of the full-page capture — after every
+  check has run against the real page.
+
+**A fade-in is no longer a contrast failure**
+
+`tools/a11y.mjs` ran axe the moment `load` fired, mid-reveal, so a heading at opacity 0.3 came back as
+a colour-contrast violation. It now emulates **reduced motion** (which the shared reveal wrapper is
+required to honour by doing nothing) **and** waits for animations to settle, capped so an infinite
+animation cannot hang it. Both were needed: verified in a browser, reduced motion alone leaves a
+one-off animation that ignores the media query still at opacity 0.
+
+**The Studio is runnable, and so is the editor path**
+
+- `npm --prefix studio exec sanity -- …` resolved the binary but ran it from the repo root, so the CLI
+  could not see `studio/sanity.config.ts` and stopped with `ProjectRootNotFoundError`. The Studio now
+  **defines its own scripts** (`STUDIO_SCRIPTS`) and the kit calls `npm --prefix studio run <name>`.
+  `typegen` runs `sanity schema extract --enforce-required-fields --force` **first**, because
+  `typegen generate` reads `schema.json`. `cms:state` reports a Studio that is missing them.
+- **There was no legal way to point the local Studio at the test project**: settings deny reading
+  `.env*`, and only a script may carry a `VAR=value` prefix. Both targets now live in
+  `studio/sanity.config.ts` as committed, **non-secret** ids — the site already ships the project id as
+  `NEXT_PUBLIC_SANITY_PROJECT_ID` — selected by `SANITY_STUDIO_TARGET` inside a script:
+  `preview` (test project at `localhost:3333`), `build:test`, `seed:test`. `studio/scripts/seed.ts`
+  takes `--target=test` or `--project=<id>`. Tokens are still never committed and never a flag.
+- New `tools/serve-out.mjs` + `npm run serve:out` serves `out/` at `http://127.0.0.1:4321/` until
+  Ctrl-C, for a person to click through. `/test` now **says which machine `localhost` is** — the one
+  that ran the command, not a link anyone can be sent; the shareable preview comes from `/publish`.
+
+**A `/test` run can be clean with explained HIGH items (rule E2a)**
+
+A run is `clean` when **BLOCKER is 0 and every HIGH is either fixed or explained**. Explaining one means
+the finding and the reason in `PLAN.md` → Decisions, counted in the new **Explained HIGH** column of
+`STATE.md` → Test runs — not waving it through. The Result cell holds the exact word `clean` or
+`not clean`, because the gate matches it exactly.
+
+**Both repo layouts, never a move (rule A7)**
+
+The skills expected `src/app` and `src/content/*.ts`; the landing repos have `app/`, `components/` and
+`lib/` at the root, with the copy in `lib/`. The kit now **accepts both** rather than moving files in
+phase A — a move rewrites every import in a repo the client has already approved, on the branch whose
+`main` is still serving the demo, before a single check has run, and it would leave a phase F
+regression with two possible causes instead of one. `tools/lib/paths.mjs` gains `layout()`, `hasCode()`
+and `codeRoots()`; `state.mjs` and `preship.mjs` use them and name missing files in the repo's own
+layout.
+
+**Dependencies, advisories, and one MCP call that leaks tokens**
+
+- `stack.md` → Always OK gains **`eslint`, `eslint-config-next`** (what `npm run lint` runs) and
+  **`zod`** (what the form rules require). The kit must not stop a run to ask for its own requirements.
+- **An advisory nobody can fix is accepted in writing** (rule B3a): 11 highs arrive as a peer
+  dependency of `sanity`, with no version of the site's own tree that moves them, so every audit stayed
+  HIGH for ever — and a standing HIGH nobody can act on teaches people to ignore the list.
+  `security-advisories.json` takes an entry with what it covers, `why`, `accepted_by` and a
+  **`review_by`** date; `preship --audit` then counts it as an accepted WARN. An entry with no review
+  date, or one in the past, counts as unaccepted and the HIGH comes back. The same decision also goes
+  in `PLAN.md` → Decisions.
+- **Never create a Sanity project through MCP** (rules B7a, `mcp.md` 2a, `security.md`).
+  `create_project` returns a read **and** a write token in its reply, so both are written into the
+  session transcript the moment it is called — exposed by being read, before anyone decides whether to
+  store them, and a write token the site never needs. Use the `sanity` CLI or sanity.io/manage, as a
+  person. If a project was already created that way, both tokens are exposed: rotate them in
+  sanity.io/manage → API → Tokens and note it in Decisions. The rest of the Sanity MCP server is
+  unaffected.
+
+**Four page rules that only ever got applied to the landing page (rule E4a)**
+
+All four shipped on the Villa Bora run, and no tool can see any of them — they are checked by hand on
+every page, and written into `code-conventions.md` → Page openings, `cms-pages` and `cms-test`:
+
+- a page with **no hero still has a first screen**: its first section renders **visible** in the static
+  HTML, never `opacity: 0` faded in on mount. Reveals arm from the second section down.
+- a **horizontal rail** (gallery, card row) scrolls with the keyboard alone, not by swipe only.
+- a control's **accessible name contains its visible text** — "Menu" in the Menu button's name, not
+  `aria-label="Open navigation"` over it (WCAG 2.5.3).
+- a **snapped rail** has `scroll-padding-inline: var(--gutter)`, so the first card is not flush to the
+  viewport edge.
+
+**Also**
+
+- `kit-lint` no longer warns about a chained command on a `"name": "a && b"` JSON script line — a chain
+  inside a package script is the kit's own rule, not a breach of it.
+- `serveStatic()` takes a `port`, and reports a port already in use instead of hanging.
+- `/start-implement` reads ~7.9k of its 8k budget. There is little room left: a further rule belongs in
+  a file the command does not name (`code-conventions.md`, `seo.md`, `mcp.md`, `docs/RULES.md`) or
+  something existing has to come out.
+
+**Upgrading a project:** `node scripts/cms.mjs sync <project>`. `templates/PLAN.md` and
+`templates/STATE.md` both changed — the new PLAN gains **New section archetypes** and a `reuse`/`new`
+column in the Sitemap, the new STATE gains **Explained HIGH** — so both land in `.kit-updates/` for you
+to merge by hand; your own files are not touched. `KIT_SCRIPTS` changed, so `sync` also rewrites
+`studio:validate`, `studio:typegen` and adds `serve:out`. 70 tests.
+
 ## 1.1.0 — 2026-12-03
 
 One command to start a client, and an intake that does not stop to ask.

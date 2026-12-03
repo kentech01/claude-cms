@@ -1,6 +1,6 @@
 {
   "name": "claude-cms",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Turns an approved landing page into a complete website with a CMS: Next.js static export + Sanity + Cloudflare, driven by /start-implement, /test and /publish",

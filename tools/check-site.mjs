@@ -6,6 +6,7 @@
 //   node tools/check-site.mjs --serve out --pages /,/about
 //   node tools/check-site.mjs --base http://localhost:3000 --pages / --qa
 //   node tools/check-site.mjs --serve out --pages / --launch       (publish-time severity)
+//   node tools/check-site.mjs --serve out --pages / --hide-fixed   (sticky header out of the capture)
 //
 // BLOCKER -> exit 1. JSON: .cms/checks/site-check.json. Screenshots: .cms/checks/site/.
 import path from "node:path";
@@ -50,8 +51,14 @@ export function judge(facts, rt, { launch = false } = {}) {
   for (const o of overlaps(facts.texts).slice(0, 4)) add("HIGH", "Overlapping text", `${o.a} × ${o.b} (${o.pct}%)`);
   for (const c of facts.centred.filter((x) => asymmetric(x))) add("HIGH", "Off-centre", `${c.sel}: left ${c.leftGap}px vs right ${c.rightGap}px`);
   for (const s of facts.spacing) {
-    const bad = offScale(s.vals.map(([, v]) => v), facts.base, facts.named);
-    if (bad.length) add("HIGH", "Off-scale spacing", `${s.sel}: ${s.vals.filter(([, v]) => bad.includes(v)).map(([k, v]) => `${k} ${v}px`).join(", ")} (scale ${facts.base}px)`);
+    // Spacing declared through a token — `var(--gutter)`, a `clamp()` gutter — is on the scale by
+    // definition, whatever px it resolves to at this width. Flagging it was most of the HIGH noise.
+    // `tokenKeys` is per property, so a hand-written value on an element whose gutter is a token is
+    // still reported.
+    const token = new Set(s.tokenKeys || []);
+    const own = (s.vals || []).filter(([k]) => !token.has(k));
+    const bad = offScale(own.map(([, v]) => v), facts.base, facts.named);
+    if (bad.length) add("HIGH", "Off-scale spacing", `${s.sel}: ${own.filter(([, v]) => bad.includes(v)).map(([k, v]) => `${k} ${v}px`).join(", ")} (scale ${facts.base}px)`);
   }
   for (const g of facts.groups) { const r = siblingGaps(g.rects); if (r && r.spread > 2) add("HIGH", "Uneven gaps", `${g.sel}: ${r.axis} gaps ${r.gaps.join("/")}px`); }
   for (const t of facts.taps) add("HIGH", "Tap target < 44px", t);
@@ -62,7 +69,11 @@ export function judge(facts, rt, { launch = false } = {}) {
   return F;
 }
 
-async function checkPage(context, url, width, height) {
+// A fixed or sticky header repeats down a full-page screenshot, which hides the page being reviewed.
+// Geometry checks already leave pinned elements out; --hide-fixed also takes them out of the capture.
+const HIDE_FIXED_CSS = "[data-qa-pinned]{visibility:hidden!important}";
+
+async function checkPage(context, url, width, height, { hideFixed = false } = {}) {
   const page = await context.newPage();
   const rt = { errors: [], failed: [], csp: [], loop: { mutations: 0, requests: 0, longTaskMs: 0 } };
   const origin = new URL(url).origin;
@@ -92,8 +103,15 @@ async function checkPage(context, url, width, height) {
     for (let y = 0; y < Math.min(h, 30000); y += Math.round(height * 0.8)) { await page.evaluate((t) => window.scrollTo(0, t), y); await sleep(120); }
     await page.evaluate(() => window.scrollTo(0, 0)); await sleep(1200);
     rt.csp.push(...(await page.evaluate(() => window.__csp || []).catch(() => [])));
-    const shot = await page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", timeout: 30000 }).catch(() => null);
+    // Collect the facts from the page as it really is, before anything is hidden for the capture.
     const facts = await page.evaluate(pageQaFacts, { band: null });
+    if (hideFixed) {
+      await page.evaluate(() => {
+        for (const e of document.querySelectorAll("*")) if (/fixed|sticky/.test(getComputedStyle(e).position)) e.setAttribute("data-qa-pinned", "");
+      }).catch(() => {});
+      await page.addStyleTag({ content: HIDE_FIXED_CSS }).catch(() => {});
+    }
+    const shot = await page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", timeout: 30000 }).catch(() => null);
     return { facts, rt, shot };
   } finally { await page.close().catch(() => {}); }
 }
@@ -116,7 +134,7 @@ export async function runCheckSite(opts) {
       try {
         for (const route of opts.pages) {
           const url = new URL(route, start).toString();
-          const { facts, rt, shot } = await checkPage(context, url, width, height);
+          const { facts, rt, shot } = await checkPage(context, url, width, height, { hideFixed: opts.hideFixed });
           if (shot) writeInside(root, path.join(OUT, "site", `${pageSlug(route)}-${width}.png`), shot);
           results.push({ route, width, findings: judge(facts, rt, { launch: opts.launch }) });
         }
@@ -149,6 +167,7 @@ if (invokedDirectly) {
     pages: String(a.pages || "/").split(",").map((p) => p.trim()).filter(Boolean),
     widths: widths.sort((x, y) => y - x),
     launch: Boolean(a.launch),
+    hideFixed: Boolean(a["hide-fixed"]),
   };
   (async () => {
     let srv = null;

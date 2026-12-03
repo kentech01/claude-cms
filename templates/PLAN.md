@@ -53,7 +53,8 @@ Read from the landing repo. **A CMS run never changes a token.** Record them so 
 
 ## Band inventory → blocks
 
-One row per archetype found in the landing page. This table **is** the content model's block list.
+One row per archetype found in the landing page. With **New section archetypes** below, this table is
+the content model's block list.
 
 | Archetype | Component | Slots (heading · body · media · CTA) | Copy budget (chars) | Sanity block |
 |---|---|---|---|---|
@@ -63,18 +64,40 @@ One row per archetype found in the landing page. This table **is** the content m
 
 Status: `live` · `hidden` · `deferred`.
 
-These seven rows are the **default sitemap** — they stand unless the user says otherwise. Sections come
-from the band inventory above; add or drop a page only when asked.
+These seven rows are the **default sitemap** — they stand unless the user says otherwise. Add or drop a
+page only when asked. Mark every section either `reuse` (an archetype from the band inventory above) or
+`new` (one from New section archetypes below). A page is **not** limited to rearranged landing bands:
+where it needs something the landing page has no band for, propose a new archetype instead of bending
+one that does not fit.
 
-| Page | Route | Status | Sections (archetypes) | Content source | Visitor action |
+| Page | Route | Status | Sections (archetype · reuse/new) | Content source | Visitor action |
 |---|---|---|---|---|---|
-| Home | `/` | live | (default) the landing page's bands, in order | Sanity `page` | the primary CTA |
-| About | `/about` | live | (default) from the band inventory | Sanity `page` | read, then the primary CTA |
-| Services | `/services` | live | (default) from the band inventory | Sanity `page` | pick a service, then the primary CTA |
-| Gallery | `/gallery` | live | (default) from the band inventory | Sanity `page` | look, then the primary CTA |
-| Contact | `/contact` | live | (default) from the band inventory | Sanity `page` | call or WhatsApp — plus the form only if there is an inbox |
+| Home | `/` | live | the landing page's bands, in order · all `reuse` — **never redesigned** | Sanity `page` | the primary CTA |
+| About | `/about` | live | [e.g. hero `reuse` · story `reuse` · team grid `new`] | Sanity `page` | read, then the primary CTA |
+| Services | `/services` | live | [e.g. hero `reuse` · service detail list `new` · step/process row `new` · CTA `reuse`] | Sanity `page` | pick a service, then the primary CTA |
+| Gallery | `/gallery` | live | [e.g. gallery `reuse` · CTA `reuse`] | Sanity `page` | look, then the primary CTA |
+| Contact | `/contact` | live | [e.g. contact `reuse` · hours/location `new`] — plus the form only if there is an inbox | Sanity `page` | call or WhatsApp |
 | Privacy | `/privacy` | live | — | code shell, text `[[PENDING]]` | read |
 | 404 | — | live | — | code | match the system |
+
+## New section archetypes
+
+Sections this site needs that the landing page has no band for. **Approved in the single intake
+message, with the sitemap** — phase G builds nothing that is not in this table.
+
+Each one is built **only from the locked tokens and the existing UI primitives** (no new colour, type
+step, spacing value, radius, easing, font or icon set; the shared reveal wrapper), and each becomes
+**its own Sanity block** with a preview and copy-budget validation, exactly like the existing ones.
+Rules D1, D2, D2a in `docs/RULES.md`.
+
+| Archetype | For which page | What it is | Slots | Copy budget (chars) | Sanity block | Approved |
+|---|---|---|---|---|---|---|
+| [e.g. serviceDetailList] | [/services] | [one row per service: name, what it includes, price or `[[PENDING]]`] | [heading · items[] · CTA] | | [serviceDetailListBlock] | ⬜ |
+| [none — every page reuses an existing archetype] | | | | | | |
+
+Common ones, when a page needs them: service detail list · step/process row · pricing table · FAQ
+accordion · team grid · hours/location block. Not a licence to invent: if it is not in this table when
+intake is confirmed, it is not built.
 
 ## Content model
 
@@ -85,7 +108,7 @@ Shape and rules: `.claude/rules/content-model.md`. **Confirmed before any schema
 | `siteSettings` | one source for name, NAP, channels, nav labels, default SEO | [REQUIRED] |
 | `page` | every CMS page | title · slug · seo · sections[] |
 | `seo` | shared object | title · description · ogImage · noIndex |
-| [one block per archetype] | | |
+| [one block per archetype — band inventory + approved new archetypes] | | |
 | [collection, only if asked] | | |
 
 Confirmed: ⬜  ·  Date: ____  ·  By: ____

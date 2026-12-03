@@ -21,13 +21,14 @@ operator running the project). A fact a later stage supplies is not a blocking f
 
 ## 1 · Inventory the repo (evidence, not memory)
 
-Open the files; do not guess from names.
+Open the files; do not guess from names. Paths below are relative to the repo's **code root** — `src/`
+or the repo root, whichever this repo uses. Never move files between the two (rule A7).
 
 | Read | Write into `PLAN.md` |
 |---|---|
-| `src/app/globals.css`, `design/tokens.css` | **Tokens** — record them as locked. Never change a token in a CMS run |
-| `src/components/blocks/*`, any `data-band` roots | **Band inventory**: one row per archetype, with its slots (heading · body · media · CTA) and its copy budget in characters |
-| `src/content/*.ts` | **Copy lock** and the seed for the mock fixtures |
+| `app/globals.css`, `design/tokens.css` | **Tokens** — record them as locked. Never change a token in a CMS run |
+| `components/blocks/*`, any `data-band` roots | **Band inventory**: one row per archetype, with its slots (heading · body · media · CTA) and its copy budget in characters |
+| the approved copy — `content/*.ts` or `lib/*.ts` | **Copy lock** and the seed for the mock fixtures |
 | `public/` images, and which slot each fills | **Asset list** with aspect ratios — `public/` **is** the asset source; never ask for photos |
 | root layouts / route groups | **Languages** and the main language |
 | header, footer, any WhatsApp, `tel:` or `mailto:` link | **Conversion** channels, the primary CTA label, and the form inbox — **no existing email address means no form is built** |
@@ -50,21 +51,35 @@ Gallery). Add only when asked: a page per main service, Terms if they sell, a co
 Add a collection **only if the client asked** (news · projects · menu · team). Every collection costs a
 schema type, an index page, a detail route and sitemap entries — do not add one on a hunch.
 
-For each page: route, archetype per section (reusing the band inventory), the visitor action, and the
-content source (`page` document in Sanity, or code for the legal shells).
+For each page: route, the visitor action, the content source (`page` document in Sanity, or code for
+the legal shells), and **the sections that page actually needs** — each marked `reuse` (a band from the
+inventory) or `new`.
+
+Reuse wherever a band fits; that is most of every page. Propose a **new archetype** where the page
+needs something the landing page has no band for — a service detail list, a step/process row, a pricing
+table, an FAQ accordion, a team grid, an hours/location block. Pages built only from the landing
+inventory come out as the same bands reordered, which is the one thing a client notices. Say in one
+line what each new one is for; it must be buildable from the locked tokens and the existing UI
+primitives, and the landing page is never redesigned (rule D1).
+
+Every new archetype also goes in **`PLAN.md` → New section archetypes**, its own table, so the one
+intake message approves the list instead of sections appearing later.
 
 ## 3 · Draft the content model
 
-Straight from the band inventory: one block per archetype, fields = that archetype's slots, plus
-`siteSettings`, `seo`, and any collection. Shape and rules: `.claude/rules/content-model.md`.
-Write the table into `PLAN.md` → Content model. **Do not write schema code yet.**
+One block per archetype — the band inventory **plus every new archetype proposed in step 2** — fields =
+that archetype's slots, plus `siteSettings`, `seo`, and any collection. A new archetype is one more
+block under the same contract: slots only, a preview, copy-budget validation. Shape and rules:
+`.claude/rules/content-model.md`. Write the table into `PLAN.md` → Content model. **Do not write schema
+code yet.**
 
 ## 4 · One question message
 
 ≤ 5 numbered questions, each with a default in `[brackets]` — only what steps 1–3 could not answer and
 no later stage supplies. "ok" accepts every default, so **nothing here can stop the run**:
 
-1. Pages beyond the default seven, and which sections each needs? [the sitemap above]
+1. The sitemap, the sections each page needs, and the new archetypes listed above — as proposed?
+   [as above]
 2. A collection (news · projects · menu · team)? [no]
 3. Regulated products, so an age gate is needed? [no]
 4. Sanity organisation to create the project in? [the Thrio org]
@@ -76,8 +91,9 @@ for a form inbox the repo does not already show — no address means no form. Ne
 
 ## 5 · Confirm and lock
 
-On "ok" (or accepted defaults): `PLAN.md` status → ✅ Confirmed, the **content model is locked**, fill
-the intake row in `STATE.md`, commit. From here `/start-implement` phase E may write schema.
+On "ok" (or accepted defaults): `PLAN.md` status → ✅ Confirmed, the **content model and the new
+archetype list are locked**, fill the intake row in `STATE.md`, commit. From here `/start-implement`
+phase E may write schema — and phase G may build only the sections this list approved.
 
 A fact the client must supply stays `[[PENDING: what is needed]]` and goes on the list a person emails
 them — it never blocks the build. Record the deferred domain and the deferred editor invite in
@@ -88,7 +104,8 @@ them — it never blocks the build. Record the deferred domain and the deferred 
 ```
 **Done:** PLAN.md filled from <n> repo files · content model: <n> blocks, <n> page types
 **Site:** <n> pages · languages <…> · collection <none|name> · age gate <yes|no>
-**Blocks:** <archetype list from the band inventory>
+**Blocks:** <reused archetypes from the band inventory>
+**New sections:** <new archetype → the page it is for, one line each | none>
 **Conversion:** <channels> · CTA "<label>" · form <inbox address|not built — no inbox>
 **Open:** <[[PENDING]] count + top items>
 **Needs you:** 1. Confirm the plan and the content model [ok] 2. …

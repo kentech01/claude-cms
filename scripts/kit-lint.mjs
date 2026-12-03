@@ -128,7 +128,10 @@ export function lint() {
   for (const rel of files.filter((f) => /^\.claude\/(commands|skills)\/.*\.md$/.test(f))) {
     for (const [i, line] of read(rel).split("\n").entries()) {
       if (!/&&|\|\||\$\(/.test(line)) continue;
-      if (/npm run .*&&.*npm run/.test(line)) continue;   // documented verify script
+      if (/npm run .*&&.*npm run/.test(line)) continue;            // documented verify script
+      // A chain inside a package.json script is the rule, not a breach of it: that is where the kit
+      // puts multi-step work so a call stays plain. Exempt a JSON script line — `"name": "a && b"`.
+      if (/^\s*"[\w:.\-]+"\s*:\s*".*"\s*,?\s*$/.test(line)) continue;
       add("WARN", "chained command in the docs", `${rel}:${i + 1} — one plain command per call`);
     }
   }

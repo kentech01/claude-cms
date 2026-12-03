@@ -17,13 +17,19 @@ everything, then report once. Record the result in `STATE.md` → Test runs (`/p
 | 7 | `node tools/a11y.mjs --serve out --pages <all routes>` | no serious or critical axe violation |
 | 8 | `node tools/preship.mjs --audit` | no BLOCKER: security floor, secrets, `NEXT_PUBLIC_` leaks, `_peer/` stand-ins, `[[PENDING]]`, `public/_headers`, lockfile, advisories |
 | 9 | the SEO list in `cms-test` | unique title + description per route, canonical, sitemap, robots, JSON-LD, hreflang when multi-language |
-| 10 | the editor path in `cms-test` | on the **test** Sanity project: create a page, reorder sections, change text, publish, rebuild shows it |
+| 10 | the editor path in `cms-test` | on the **test** Sanity project (`npm --prefix studio run preview`): create a page, reorder sections, change text, publish, rebuild shows it |
+| 11 | `npm run serve:out` | `out/` at `http://127.0.0.1:4321/` for a person to click through every route — long-running, so give them the command, do not wait on it |
 
 **Open the screenshots** in `.cms/checks/site/` and write one verdict line per page and width
 (`/about @390: ok | off: <what>`). A number without an opened screenshot is not evidence.
 
 Steps 1–9 need no cloud project. Step 10 needs the free **test** Sanity project — never a client's real
 one. If it is not set up yet, say so and leave step 10 open; `/publish` will not pass without it.
+
+**Say which machine `localhost` is.** `127.0.0.1:4321` and the Studio's `localhost:3333` are on the
+machine that ran the command — the operator's own. Nobody else can open them, and neither is a link to
+send the client; the shareable preview comes from `/publish`. Name the machine in the report so nobody
+waits for a URL that was never going to open for them.
 
 ## Report (≤ 12 lines)
 
@@ -37,5 +43,15 @@ one. If it is not set up yet, say so and leave step 10 open; `/publish` will not
 **Next:** /fix <first blocker>  —  or /publish when this run is clean.
 ```
 
-Clean run → write `clean` with the date and the commit SHA into `STATE.md` → Test runs.
+**A run is `clean` when BLOCKER is 0 and every HIGH is either fixed or explained.** An explained HIGH
+still allows a clean result: write the finding and why it is right as-is in `PLAN.md` → Decisions, and
+count it in the **Explained HIGH** column of the run. An unexplained HIGH, any BLOCKER, or an axe
+serious/critical leaves the run `not clean`. Judging each HIGH is the point of the gate — `check-site`
+already drops the ones it can explain itself (spacing from a declared token, content inside a closed
+`<details>`, focus-only hidden links, viewport-pinned elements).
+
+Write the exact word `clean` or `not clean` in the Result cell, with the date and the commit SHA, into
+`STATE.md` → Test runs. `/publish` matches that cell exactly: "clean (2 explained)" does not open the
+gate, and the counts go in their own columns.
+
 Last line: `Next: /publish — Cloudflare preview, then the domain record for Ken.`

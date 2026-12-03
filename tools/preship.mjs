@@ -11,7 +11,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { writeJsonInside } from "./lib/paths.mjs";
+import { writeJsonInside, codeRoots } from "./lib/paths.mjs";
 import { checkFloor } from "./lib/versions.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +48,32 @@ export function looksSecret(value) {
     || /^[A-Za-z0-9+/]{40,}={0,2}$/.test(v);                 // long base64
 }
 
+/** Files whose `integrity` hashes are base64 digests, never credentials. */
+export const LOCKFILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/;
+
+/**
+ * Sanity tokens (`sk` + 20 or more token characters) on one line.
+ *
+ * Two things stop a base64 digest reading as a token. A lockfile `integrity` line is skipped
+ * outright, and anywhere else the match must not sit inside a base64 run — no `A-Za-z0-9 + / =`
+ * immediately either side. Both are needed: a sha512 hash is `sha512-` followed by base64, so a
+ * chance "sk" right after the dash has a word boundary in front of it and only the trailing `+` or
+ * `/` gives it away. Without this the scan reported a BLOCKER for every few hundred lockfile lines,
+ * so no run could ever be recorded clean and the gate became noise.
+ */
+export function sanityTokens(line, { lockfile = false } = {}) {
+  if (lockfile && /"integrity"\s*:/.test(line)) return [];
+  const out = [];
+  const re = /\bsk[A-Za-z0-9]{20,}\b/g;
+  for (let m; (m = re.exec(line));) {
+    const before = line[m.index - 1] ?? "";
+    const after = line[m.index + m[0].length] ?? "";
+    if (/[A-Za-z0-9+/=]/.test(before) || /[A-Za-z0-9+/=]/.test(after)) continue;
+    out.push(m[0]);
+  }
+  return out;
+}
+
 const PUBLIC_SECRET_NAME = /^NEXT_PUBLIC_.*(SECRET|TOKEN|KEY|PASSWORD|PRIVATE)/i;
 const PUBLIC_SAFE = /^NEXT_PUBLIC_(TURNSTILE_SITE_KEY|SANITY_PROJECT_ID|SANITY_DATASET|SANITY_API_VERSION|SITE_URL|CF_BEACON_TOKEN)$/i;
 const HEADERS_REQUIRED = ["Content-Security-Policy", "Strict-Transport-Security", "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy"];
@@ -68,6 +94,7 @@ export function scan(root, { handoff = false } = {}) {
     if (/\.(ts|tsx|js|jsx|mjs|json|jsonc|css|md|yml|yaml|toml)$/.test(base) || /^\.env\.example$/.test(base)) {
       const text = read(root, rel);
       if (!text) continue;
+      const lockfile = LOCKFILE.test(rel);
       for (const line of text.split("\n")) {
         const m = line.match(/\b(NEXT_PUBLIC_[A-Z0-9_]+)\s*[:=]\s*(.+)$/);
         if (m) {
@@ -75,7 +102,7 @@ export function scan(root, { handoff = false } = {}) {
           else if (looksSecret(m[2]) && base === ".env.example") add("BLOCKER", "Value in .env.example", `${rel}: ${m[1]} — this file holds names only`);
         }
         if (/deploy_hooks\/[A-Za-z0-9-]{8,}/.test(line)) add("BLOCKER", "Deploy hook URL in the repo", `${rel} — the hook URL is a secret and lives only in the Sanity webhook settings`);
-        if (/\bsk[A-Za-z0-9]{20,}\b/.test(line)) add("BLOCKER", "Sanity token in the repo", `${rel} — rotate it and read it from the environment instead`);
+        if (sanityTokens(line, { lockfile }).length) add("BLOCKER", "Sanity token in the repo", `${rel} — rotate it and read it from the environment instead`);
       }
       if (/dangerouslyAllowSVG\s*:\s*true/.test(text)) add("BLOCKER", "dangerouslyAllowSVG", `${rel} — never process an uploaded SVG`);
     }
@@ -83,7 +110,8 @@ export function scan(root, { handoff = false } = {}) {
 
   // ---- stand-ins and unfinished content ----
   if (exists(root, "public/_peer")) add("BLOCKER", "Reference stand-ins", "public/_peer/ exists — stand-ins must never reach a client or production");
-  const pending = sourceFiles(root, "src").filter((r) => /\.(tsx?|jsx?|mdx?|json)$/.test(r) && read(root, r).includes("[[PENDING"));
+  // Both layouts: src/… or app/, components/, lib/ in the repo root.
+  const pending = codeRoots(root).flatMap((d) => sourceFiles(root, d)).filter((r) => /\.(tsx?|jsx?|mdx?|json)$/.test(r) && read(root, r).includes("[[PENDING"));
   if (pending.length) add(handoff ? "BLOCKER" : "HIGH", "Pending content", `${pending.length} file(s) contain [[PENDING]] — the client must supply these or accept them in writing`);
 
   // ---- headers ----
@@ -125,22 +153,94 @@ export function scan(root, { handoff = false } = {}) {
   return F;
 }
 
+export const ADVISORY_FILE = "security-advisories.json";
+
+/**
+ * Advisories a person has accepted in writing, from `security-advisories.json` in the repo root.
+ *
+ * Some highs cannot be fixed from the client's repo at all — 11 of them arrive as a peer dependency of
+ * `sanity`, with no version of the site's own tree that moves them. Without a way to record that, every
+ * audit stayed HIGH for ever, and a standing HIGH nobody can act on teaches people to ignore the list.
+ *
+ * An acceptance has to say what it covers, why, who accepted it and when it is looked at again. An
+ * entry with no `review_by`, or one past it, does **not** count: the point is a decision that expires,
+ * not a permanent exemption. The same entry also belongs in `PLAN.md` → Decisions.
+ */
+export function acceptedAdvisories(root, now = new Date()) {
+  let parsed;
+  try { parsed = JSON.parse(read(root, ADVISORY_FILE)); } catch { return { entries: [], problems: [] }; }
+  const list = Array.isArray(parsed) ? parsed : (parsed.accepted || []);
+  const entries = [], problems = [];
+  for (const e of list) {
+    const what = e && (e.advisory || e.package);
+    if (!what) { problems.push(`${ADVISORY_FILE}: an entry names neither a package nor an advisory`); continue; }
+    if (!e.why || !e.accepted_by) { problems.push(`${ADVISORY_FILE}: "${what}" needs "why" and "accepted_by"`); continue; }
+    const until = Date.parse(e.review_by);
+    if (!Number.isFinite(until)) { problems.push(`${ADVISORY_FILE}: "${what}" needs a "review_by" date — an acceptance expires`); continue; }
+    if (until < now.getTime()) { problems.push(`${ADVISORY_FILE}: "${what}" was accepted until ${e.review_by} — review it or raise the date`); continue; }
+    entries.push(e);
+  }
+  return { entries, problems };
+}
+
+/** Package name + advisory ids per high/critical vulnerability in `npm audit --json`. */
+export function auditFindings(json) {
+  const out = [];
+  for (const [name, v] of Object.entries(json?.vulnerabilities || {})) {
+    if (!/^(high|critical)$/.test(v?.severity || "")) continue;
+    const ids = new Set();
+    for (const via of v.via || []) {
+      const url = typeof via === "object" ? String(via.url || "") : "";
+      const m = url.match(/(GHSA-[0-9a-z-]+)/i);
+      if (m) ids.add(m[1].toUpperCase());
+    }
+    out.push({ package: name, severity: v.severity, ids: [...ids] });
+  }
+  return out;
+}
+
+/** Does an acceptance cover this finding? */
+const covers = (entry, f) =>
+  (entry.advisory && f.ids.some((id) => id.toUpperCase() === String(entry.advisory).toUpperCase()))
+  || (entry.package && entry.package === f.package);
+
+export function judgeAudit(json, root, now = new Date()) {
+  const { entries, problems } = acceptedAdvisories(root, now);
+  const F = problems.map((detail) => ({ severity: "HIGH", check: "Accepted advisory", detail }));
+
+  const findings = auditFindings(json);
+  const counts = json?.metadata?.vulnerabilities || {};
+  // Older npm output has only the counts; fall back to them so nothing is silently dropped.
+  if (!findings.length) {
+    const bad = (counts.high || 0) + (counts.critical || 0);
+    if (bad) F.push({ severity: "HIGH", check: "npm audit", detail: `${counts.critical || 0} critical, ${counts.high || 0} high in runtime dependencies — update within the same major, or accept each in ${ADVISORY_FILE} with a reason and a review date` });
+    return F;
+  }
+
+  const open = findings.filter((f) => !entries.some((e) => covers(e, f)));
+  const accepted = findings.length - open.length;
+  if (open.length) {
+    const names = open.slice(0, 4).map((f) => `${f.package} (${f.severity})`).join(", ");
+    F.push({ severity: "HIGH", check: "npm audit", detail: `${open.length} high/critical in runtime dependencies: ${names}${open.length > 4 ? " …" : ""} — update within the same major, or accept each in ${ADVISORY_FILE} with a reason and a review date` });
+  }
+  if (accepted) {
+    const next = entries.map((e) => e.review_by).sort()[0];
+    F.push({ severity: "WARN", check: "Accepted advisory", detail: `${accepted} high/critical accepted in ${ADVISORY_FILE} (next review ${next}) — recorded in PLAN.md → Decisions, not fixed` });
+  }
+  return F;
+}
+
 export function runAudit(root) {
+  const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+  let json = null;
   try {
-    const raw = execFileSync("npm", ["audit", "--omit=dev", "--audit-level=high", "--json"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 120000 });
-    const j = JSON.parse(raw);
-    const v = j.metadata?.vulnerabilities || {};
-    const bad = (v.high || 0) + (v.critical || 0);
-    return bad ? [{ severity: "HIGH", check: "npm audit", detail: `${v.critical || 0} critical, ${v.high || 0} high in runtime dependencies — update within the same major, or write down why no visitor can reach them` }] : [];
+    json = parse(execFileSync("npm", ["audit", "--omit=dev", "--audit-level=high", "--json"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 120000 }));
   } catch (e) {
     // npm audit exits non-zero when it finds something; the JSON is still on stdout.
-    const out = String(e.stdout || "");
-    try {
-      const v = JSON.parse(out).metadata?.vulnerabilities || {};
-      const bad = (v.high || 0) + (v.critical || 0);
-      return bad ? [{ severity: "HIGH", check: "npm audit", detail: `${v.critical || 0} critical, ${v.high || 0} high in runtime dependencies` }] : [];
-    } catch { return [{ severity: "WARN", check: "npm audit", detail: "could not run (offline?) — run it before publishing" }]; }
+    json = parse(String(e.stdout || ""));
   }
+  if (!json) return [{ severity: "WARN", check: "npm audit", detail: "could not run (offline?) — run it before publishing" }];
+  return judgeAudit(json, root);
 }
 
 export function render(findings, { handoff = false } = {}) {

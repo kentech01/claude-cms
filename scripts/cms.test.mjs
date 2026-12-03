@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { install, sync, check, newProject, projectDir, mergeScripts, managedFiles, kitVersion, KIT, LOCK, KIT_SCRIPTS, ORG } from "./cms.mjs";
+import { install, sync, check, newProject, projectDir, mergeScripts, managedFiles, kitVersion, KIT, LOCK, KIT_SCRIPTS, STUDIO_SCRIPTS, ORG } from "./cms.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `cms-${name}-`));
 
@@ -131,6 +131,11 @@ test("mergeScripts adds the kit scripts and never replaces the project's own", (
 });
 
 test("every kit script is a single plain command or chains only inside npm", () => {
+  // The Studio's own scripts run in studio/; --prefix ... exec would run in the repo root and fail
+  // with ProjectRootNotFoundError.
+  assert.match(KIT_SCRIPTS["studio:validate"], /^npm --prefix studio run /);
+  assert.match(KIT_SCRIPTS["studio:typegen"], /^npm --prefix studio run /);
+  assert.match(STUDIO_SCRIPTS.typegen, /schema extract .*--enforce-required-fields.*--force.*typegen generate/);
   for (const [name, cmd] of Object.entries(KIT_SCRIPTS)) {
     if (/&&/.test(cmd)) assert.ok(/^npm run/.test(cmd), `${name} may only chain npm run calls`);
     assert.ok(!/[|;`]|\$\(/.test(cmd), `${name} must not use pipes, semicolons or substitution`);
