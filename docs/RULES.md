@@ -40,12 +40,16 @@ says *you*, a person has to.
 |---|---|---|---|
 | C1 | Never invent a fact: phone, email, hours, prices, ratings, medical or legal text → `[[PENDING: …]]` | Not inventing is the single highest-scoring behaviour of the pilot | `CLAUDE.md`, `cms-intake` |
 | C2 | Missing copy → `PendingText` with the band's line count; missing photo → empty `ImageSlot`. Never lorem, never stock "as the business" | One-line placeholders shift every layout; lorem in a CMS makes the client think it is unfinished | `code-conventions.md`, `check-site` |
-| C3 | A channel without its data is hidden; a form without an inbox is built but disabled | A button that goes nowhere is worse than no button | `cms-pages`, `check-site` |
+| C3 | A channel without its data is hidden; **with no inbox the form is not built at all** — no disabled form, no fake endpoint, no Worker | A form that cannot deliver is worse than no form: a disabled one reads as a broken site, and the client thinks messages are arriving | `cms-pages`, `check-site` |
 | C4 | Legal and medical text only from the client or their lawyer; legal pages show headings until then | Liability | `cms-pages` |
 | C5 | JSON-LD holds known facts only — never a rating copied from another site | The rating belongs to a third party | `seo.md` |
 | C6 | Languages are read exactly ("Anglisht dhe shqip" = Albanian **and** English) and echoed back in the summary | A two-language site was once planned in one language | `cms-intake` |
 | C7 | The `[[PENDING]]` list is the client email, sent right after intake | Content arrives faster when asked early | `STATE.md` → Open for the client |
 | C8 | Ask for the logo as SVG or transparent PNG | A PNG on a white plate forces a pale header | `cms-intake` |
+| C9 | Client name, what the business is, the primary CTA label, the languages and the photos are **read from the landing repo**, never asked. `public/` is the asset source | An intake that asks what the repo already says stops a run for nothing — and the repo is the better source | `cms-intake`, `/start-implement` phase B |
+| C10 | The default sitemap is Home · About · Services · Gallery · Contact · Privacy · 404, all live, written without asking | A plan that waits for a sitemap waits for a meeting | `cms-intake`, `PLAN.md` Sitemap |
+| C11 | The live domain is supplied at `/publish`, not at intake: build with the existing Vercel host as `metadataBase` and record the domain as deferred | The domain often is not bought yet; `/publish` is where it is needed, and the gate still checks it there | `seo.md`, `cms:state --stage publish` |
+| C12 | The build-time Studio invite goes to the **Thrio operator** running the project. The client's editors are invited at the `/publish` handoff | Waiting for a client email address to build a Studio nobody has opened yet blocks the whole run | `cms-intake`, `editor-handoff` |
 
 ## D · Design and CMS
 

@@ -7,7 +7,7 @@ Launch SEO for this stack. Ongoing content and link marketing is out of scope un
 | Lock | Rule |
 |---|---|
 | Metadata | Every public route gets `generateMetadata` fed from Sanity `seo`, falling back to `siteSettings.defaultSeo`. Never a hardcoded title in a component |
-| Crawl | `src/app/sitemap.ts` + `src/app/robots.ts`. Production `metadataBase` = the live host |
+| Crawl | `src/app/sitemap.ts` + `src/app/robots.ts`. Production `metadataBase` = the live host — until the domain is supplied at `/publish`, the existing Vercel host, noted as deferred in `PLAN.md` |
 | Canonical | Absolute canonical per indexable page |
 | Studio | Standalone at `<slug>.sanity.studio` — never mounted under the site, never indexed |
 | Schema | JSON-LD only (`application/ld+json`). Never Microdata or RDFa |

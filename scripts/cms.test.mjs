@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { install, sync, check, mergeScripts, managedFiles, kitVersion, KIT, LOCK, KIT_SCRIPTS } from "./cms.mjs";
+import { install, sync, check, newProject, projectDir, mergeScripts, managedFiles, kitVersion, KIT, LOCK, KIT_SCRIPTS, ORG } from "./cms.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `cms-${name}-`));
 
@@ -150,4 +150,121 @@ test("mergeGitignore adds only the missing kit lines and keeps the rest", async 
   assert.ok(text.startsWith("node_modules/\n.cms/\n"), "what was there is untouched");
   assert.equal(text.match(/\.cms\//g).length, 1, "no duplicate line");
   assert.deepEqual(mergeGitignore(second).added, [], "running it twice changes nothing");
+});
+
+// ---------- new ----------
+
+/**
+ * A fake command runner: every call is recorded and nothing reaches gh, git, npm or the network.
+ * `fail` lists command prefixes that exit non-zero — which for `git diff --cached --quiet` is how
+ * "there is something to commit" is spelled.
+ */
+function fakeRun({ fail = [], onClone } = {}) {
+  const calls = [];
+  const run = (file, args, cwd) => {
+    const line = [file, ...args].join(" ");
+    calls.push({ line, cwd });
+    if (file === "gh" && args[0] === "repo" && args[1] === "clone" && onClone) onClone(args[3]);
+    const ok = !fail.some((f) => line.startsWith(f));
+    return { ok, out: ok ? "" : `${line}: refused` };
+  };
+  run.calls = calls;
+  run.lines = () => calls.map((c) => c.line);
+  return run;
+}
+
+test("new clones the repo, branches cms, installs the kit and tools, then commits once", () => {
+  const kit = fakeKit(), home = tmp("home");
+  const run = fakeRun({
+    fail: ["git rev-parse", "git diff --cached"],   // no cms branch yet; something staged to commit
+    onClone: (dir) => fs.mkdirSync(path.join(dir, ".git"), { recursive: true }),
+  });
+  const r = newProject("acme", { kit, home, run });
+
+  assert.equal(r.target, path.join(home, "thrio", "cms", "acme"), "the default folder is ~/thrio/cms/<slug>");
+  assert.equal(r.repo, "Thrio/acme");
+  assert.equal(r.branch, "cms");
+  assert.equal(r.cloned, true);
+  assert.equal(r.kit, "installed");
+
+  assert.deepEqual(run.lines(), [
+    "gh --version",
+    "gh auth status",
+    "gh repo view Thrio/acme --json name",
+    `gh repo clone Thrio/acme ${r.target}`,
+    "git rev-parse --verify --quiet refs/heads/cms",
+    "git switch -c cms",
+    "npm ci --ignore-scripts",
+    "npx playwright install chromium",
+    "git add -A",
+    "git diff --cached --quiet",
+    `git commit -m New project from claude-cms ${kitVersion(kit)}`,
+  ], "checks first, then clone → branch → kit → tools → commit");
+
+  assert.ok(fs.existsSync(path.join(r.target, LOCK)), "install() ran: the lock is there");
+  assert.ok(fs.existsSync(path.join(r.target, "CLAUDE.md")));
+  assert.ok(fs.existsSync(path.join(r.target, "PLAN.md")), "and the templates are seeded");
+  assert.equal(r.committed, true);
+  assert.equal(r.message, `New project from claude-cms ${kitVersion(kit)}`);
+  assert.ok(!run.lines().some((l) => /\bpush\b/.test(l)), "new never pushes");
+  const inTools = run.calls.filter((c) => /^(npm ci|npx playwright)/.test(c.line));
+  assert.equal(inTools.length, 2);
+  assert.ok(inTools.every((c) => c.cwd === path.join(r.target, "tools")), "the tools install runs in tools/");
+});
+
+test("new fails clearly on gh, on a missing repo, on a bad slug and on a non-empty folder", () => {
+  const kit = fakeKit(), home = tmp("home");
+  assert.throws(() => newProject("acme", { kit, home, run: fakeRun({ fail: ["gh --version"] }) }), /gh is not installed/);
+  assert.throws(() => newProject("acme", { kit, home, run: fakeRun({ fail: ["gh auth"] }) }), /not authenticated/);
+  assert.throws(() => newProject("acme", { kit, home, run: fakeRun({ fail: ["gh repo view"] }) }), /does not exist/);
+  assert.throws(() => newProject("", { kit, home, run: fakeRun() }), /usage/);
+  assert.throws(() => newProject("--force", { kit, home, run: fakeRun() }), /not a repo name/);
+  assert.throws(() => newProject("acme", { kit, home, dir: path.join(kit, "inner"), run: fakeRun() }), /outside the kit/);
+
+  const busy = tmp("busy");
+  fs.writeFileSync(path.join(busy, "notes.txt"), "mine\n");
+  assert.throws(() => newProject("acme", { kit, home, dir: busy, run: fakeRun() }), /not empty and is not a git repo/);
+
+  const stopped = fakeRun({ fail: ["gh auth"] });
+  assert.throws(() => newProject("acme", { kit, home, run: stopped }));
+  assert.ok(!stopped.lines().some((l) => l.includes("clone")), "it stops before touching the disk");
+});
+
+test("new pulls and syncs a folder that is already a project, and takes a target folder", () => {
+  const kit = fakeKit(), home = tmp("home"), dir = tmp("acme");
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  install(dir, { kit, scripts: false });
+  fs.writeFileSync(path.join(kit, ".claude/commands/test.md"), "# /test v2\n");
+  fs.writeFileSync(path.join(kit, "VERSION"), "1.1.0\n");
+
+  const run = fakeRun({ fail: ["git diff --cached"] });   // the cms branch is already there
+  const r = newProject("acme", { kit, home, dir, run });
+
+  assert.equal(r.target, path.resolve(dir), "the second argument overrides ~/thrio/cms/<slug>");
+  assert.equal(r.cloned, false);
+  assert.equal(r.kit, "synced");
+  assert.deepEqual(r.kitResult.updated, [".claude/commands/test.md"], "sync refreshed the kit instead of failing");
+  assert.ok(run.lines().includes("git pull --ff-only"));
+  assert.ok(run.lines().includes("git switch cms"), "an existing cms branch is switched to, not created");
+  assert.ok(!run.lines().some((l) => l.includes("switch -c")));
+  assert.ok(!run.lines().some((l) => l.includes("clone")));
+  assert.equal(r.message, "New project from claude-cms 1.1.0");
+});
+
+test("new reports a pull that could not fast-forward and carries on", () => {
+  const kit = fakeKit(), home = tmp("home"), dir = tmp("acme");
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  install(dir, { kit, scripts: false });
+
+  const run = fakeRun({ fail: ["git pull", "git diff --cached"] });
+  const r = newProject("acme", { kit, home, dir, run });
+  assert.equal(r.pull.ok, false);
+  assert.match(r.pull.note, /refused/, "the first line of the failure is kept for the operator");
+  assert.equal(r.kit, "synced", "a pull that did not run is not a reason to stop");
+  assert.equal(r.committed, true);
+});
+
+test("projectDir keeps every client under ~/thrio/cms and ORG is the shared account", () => {
+  assert.equal(projectDir("acme", "/h"), path.join("/h", "thrio", "cms", "acme"));
+  assert.equal(ORG, "Thrio");
 });

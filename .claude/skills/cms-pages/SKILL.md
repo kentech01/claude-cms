@@ -53,9 +53,10 @@ One page per pass, in `PLAN.md` sitemap order.
    - photo they have not sent → `<ImageSlot ratio="…" />`
    - a fact nobody has → `[[PENDING: what is needed]]`
    - never lorem, never invented prices, hours, ratings or legal text
-4. **Channels:** a channel without its data stays hidden — no phone button without a number. A form
-   without an inbox is rendered with inputs disabled and "Form opens soon — call or write to
-   &lt;channel&gt;", never a fake endpoint.
+4. **Channels:** a channel without its data stays hidden — no phone button without a number. **No
+   inbox → no form:** with no existing email address the contact form is not built at all — no fields,
+   no disabled form, no "opens soon" notice, no fake endpoint and no `/api/*` Worker. The contact page
+   carries the channels that do work. An inbox arriving later is a small, separate job.
 5. **Legal pages:** headings and structure only; the text is `[[PENDING]]` until the client or their
    lawyer supplies it. Never write privacy or terms copy.
 6. **A11y as you go:** one `h1`, logical headings, real `alt`, keyboard path through any new

@@ -1,6 +1,6 @@
 # claude-cms
 
-**Version 1.0.0.** Turns a client's approved landing page into a complete website with a CMS, in the
+**Version 1.1.0.** Turns a client's approved landing page into a complete website with a CMS, in the
 client's own repo, with three commands.
 
 Stack is locked: **Next.js** (static export) + **Tailwind v4** + **Sanity** (standalone Studio) +
@@ -33,15 +33,17 @@ approved.
 # once per machine
 git clone https://github.com/kentech01/claude-cms.git ~/thrio/claude-cms
 
-# per client
-gh repo clone Thrio/<slug> ~/thrio/cms/<slug>
-cd ~/thrio/cms/<slug>
-git switch -c cms
-node ~/thrio/claude-cms/scripts/cms.mjs install .
-cd tools
-npm ci --ignore-scripts
-npx playwright install chromium
+# per client — one command
+node ~/thrio/claude-cms/scripts/cms.mjs new <slug>
 ```
+
+`new` clones `Thrio/<slug>` into `~/thrio/cms/<slug>` (or pulls it if the folder is already there),
+switches to the `cms` branch, installs the kit, installs the tools and the Chromium build, and makes
+one commit. It prints the folder and the next step. It **never pushes**. A second argument puts the
+project somewhere else: `cms.mjs new <slug> ~/work/<slug>`.
+
+It stops before touching anything if `gh` is not signed in, if `Thrio/<slug>` does not exist, or if the
+target folder has files in it and is not a git repo.
 
 Then open **that project folder alone** in the Claude Desktop Code tab, start a new session, and type:
 
