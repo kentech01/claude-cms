@@ -1,0 +1,16 @@
+{
+  "name": "claude-cms",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Turns an approved landing page into a complete website with a CMS: Next.js static export + Sanity + Cloudflare, driven by /start-implement, /test and /publish",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test scripts/*.test.mjs tools/test/*.test.mjs",
+    "lint": "node scripts/kit-lint.mjs --strict --load",
+    "check": "npm run lint && npm test",
+    "release": "node scripts/release-zip.mjs"
+  }
+}
