@@ -41,7 +41,7 @@ export function tableRows(md) {
 const unfilled = (line) => /\[REQUIRED/.test(line.replace(/`[^`]*`/g, ""));
 
 /** Placeholders a later stage fills — not a reason to block the current one. */
-const LATER = /after \/publish|after \/test|when created|after phase|exact records|date\]/i;
+const LATER = /(at|after) \/publish|after \/test|when created|after phase|exact records|date\]/i;
 
 const approved = (state, what) => tableRows(section(state, "Approvals")).some((r) => r[0] && r[0].toLowerCase().includes(what) && r[1]);
 

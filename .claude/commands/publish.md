@@ -6,7 +6,8 @@ Read: skill `publish-cloudflare`, then `editor-handoff`. Gate:
 1. `STATE.md` → Test runs has a `clean` row for the current commit.
 2. `STATE.md` → Approvals has the coordinator's **publish go-ahead** row filled.
 3. No `[[PENDING]]` left in `src/` and `public/_peer/` does not exist.
-4. `PLAN.md` → Ops has the domain, the Sanity project ID and the form inbox (or `N/A`).
+4. `PLAN.md` → Ops has the domain, the Sanity project ID and the form inbox — or `N/A`, which means no
+   form was built and there is none to test.
 
 Any one missing → stop, name it, stop there. Never publish during a test or a demo.
 
@@ -23,15 +24,18 @@ Any one missing → stop, name it, stop there. Never publish during a test or a 
    `wrangler.jsonc` or git.**
 5. **Preview URL first.** Check `/`, every key route, one Sanity-driven page, `sitemap.xml`,
    `robots.txt`, the 404, and that `public/_headers` actually arrives in the response headers.
-6. **Custom domain.** Decide apex vs `www` once, HTTPS enforced, `metadataBase` = the live host.
+6. **Custom domain.** The client's real domain arrives here, not at intake. Decide apex vs `www` once,
+   HTTPS enforced, `metadataBase` = the live host (it was the Vercel host during the build).
+   Fill `PLAN.md` → Overview → Live domain now; the gate above reads it.
    **You never change DNS**: write the exact records into `PLAN.md` → Ops and hand them to Ken.
 7. **Publish → rebuild.** Create the Workers Builds deploy hook, add it as the Sanity webhook. The hook
    URL is a secret: it lives **only** in the Sanity webhook settings, with a rotation date in the
    handoff. Publish a test edit, time the rebuild, record the minutes in `PLAN.md` → Decisions.
 8. **Analytics:** Cloudflare Web Analytics (cookieless) unless `PLAN.md` says otherwise; its hosts go
    into the CSP.
-9. **Production smoke test.** Conversion paths (call · WhatsApp · the form end-to-end to the test
-   inbox), spam traps, 404, mobile nav, age gate if any, reduced motion. `check-site` only runs on
+9. **Production smoke test.** Conversion paths (call · WhatsApp · and the form end-to-end to the test
+   inbox **only if a form was built**; with `N/A` there is no form and no spam trap to check), 404,
+   mobile nav, age gate if any, reduced motion. `check-site` only runs on
    loopback, so on production open the browser console instead: **no CSP violations, no errors**.
 10. **Lighthouse** on production, mobile, median of 3 (Chrome DevTools MCP, isolated): Performance,
     Accessibility, Best Practices, SEO ≥ 90 · LCP < 2.5s · CLS < 0.1 · INP < 200ms. Failing → cut image
@@ -45,8 +49,8 @@ Any one missing → stop, name it, stop there. Never publish during a test or a 
 ## Report (≤ 12 lines)
 
 ```
-**Done:** live at <url> · preview <url> · Workers static assets (+ form Worker)
-**Evidence:** smoke test ✓ (conversion · form · 404 · nav · reduced motion) · console: no CSP errors
+**Done:** live at <url> · preview <url> · Workers static assets (+ form Worker, if a form was built)
+**Evidence:** smoke test ✓ (conversion · form if built · 404 · nav · reduced motion) · console: no CSP errors
 **Lighthouse (prod, mobile, median 3):** P <n> · A <n> · BP <n> · SEO <n> · LCP <n> · CLS <n> · INP <n>
 **CMS:** publish → rebuild in <n> min · editors invited · guide docs/editor-guide.md
 **For Ken:** <DNS records, exactly> · deploy-hook rotation <date>

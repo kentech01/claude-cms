@@ -15,7 +15,8 @@ description: >-
 1. `STATE.md` → Test runs has a **`clean`** row for the current commit.
 2. `STATE.md` → Approvals has the coordinator's **publish go-ahead** row filled.
 3. No `[[PENDING]]` in `src/`; `public/_peer/` does not exist.
-4. `PLAN.md` → Ops has the domain, the Sanity project ID and the form inbox (or `N/A`).
+4. `PLAN.md` → Ops has the domain, the Sanity project ID and the form inbox — or `N/A`, which means no
+   form was built and there is none to test. The domain is supplied here, at publish, not at intake.
 
 Never during a test or a demo. **Never push code** — the coordinator pushes; Workers Builds deploys
 from the repo. **Never change DNS** — you produce the records, Ken applies them.
@@ -31,6 +32,7 @@ memory is not a source. Same for `next-sanity` behaviour through Context7.
 
 - `assets.directory = "./out"`, with the SPA/404 behaviour matching the static export
 - with a form: `main = "src/worker.ts"` and `assets.run_worker_first = ["/api/*"]`
+- no inbox, so no form: **no `main`, no `/api/*` route, no Worker secrets** — assets only
 - **no secrets in this file, ever**
 
 Confirm `public/_headers` ships CSP, `Strict-Transport-Security`, `X-Content-Type-Options`,
@@ -82,7 +84,8 @@ the CSP; verify no CSP violation appears in the console afterwards.
 
 `check-site` runs on loopback only, so this part is by hand on the live URL, console open:
 
-conversion paths (call · WhatsApp · the form end-to-end to the test inbox) · the honeypot and time-trap
+conversion paths (call · WhatsApp · and the form end-to-end to the test inbox only if a form was
+built) · the honeypot and time-trap
 still silently succeed · 404 · mobile nav · age gate if any · reduced motion · **no CSP violations and
 no console errors**.
 
@@ -100,8 +103,8 @@ weight, then scroll reveals, then any heavy library; or log a waiver with the re
 ## Report (≤ 10 lines)
 
 ```
-**Done:** live at <url> · preview <url> · Workers static assets (+ form Worker)
-**Evidence:** smoke test ✓ (conversion · form · 404 · nav · reduced motion) · console: no CSP errors
+**Done:** live at <url> · preview <url> · Workers static assets (+ form Worker, if a form was built)
+**Evidence:** smoke test ✓ (conversion · form if built · 404 · nav · reduced motion) · console: no CSP errors
 **Lighthouse (prod, mobile, median 3):** P <n> · A <n> · BP <n> · SEO <n> · LCP <n> · CLS <n> · INP <n>
 **CMS:** publish → rebuild in <n> min
 **For Ken:** <DNS records, exactly> · deploy-hook rotation <date>

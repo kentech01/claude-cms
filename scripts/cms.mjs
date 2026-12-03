@@ -1,14 +1,21 @@
 #!/usr/bin/env node
 // claude-cms kit CLI — run from the kit repo.
+//   node scripts/cms.mjs new <slug> [dir]       start a client: clone Thrio/<slug> into
+//                                               ~/thrio/cms/<slug>, branch cms, kit + tools, commit
 //   node scripts/cms.mjs install <client-repo>  install the kit into a client repo (once)
 //   node scripts/cms.mjs sync <client-repo>     refresh kit files; local edits are kept
 //   node scripts/cms.mjs check <client-repo>    version, local edits, missing files
 //
+// `new` is the whole per-client setup in one command; install/sync/check are its pieces.
+// Nothing here ever pushes: a person decides what goes public.
+//
 // Managed files are owned by the kit and refreshed by sync.
 // Seeded files are copied once and then belong to the project — sync never overwrites them.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -210,6 +217,94 @@ export function check(dir, { kit = KIT } = {}) {
   return out;
 }
 
+// ---------- new project: one command per client ----------
+
+export const ORG = "Thrio";
+
+/** Where a client project lands unless a second argument overrides it. */
+export const projectDir = (slug, home = os.homedir()) => path.join(home, "thrio", "cms", slug);
+
+/** A repo name, not an option or a path — the slug reaches `gh` and `git` as an argument. */
+const SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
+
+/** One command, one call. Never through a shell; stderr is kept for the error message. */
+function runCommand(file, args, cwd) {
+  try {
+    const out = execFileSync(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return { ok: true, out: out || "" };
+  } catch (e) {
+    return { ok: false, out: `${e.stdout || ""}${e.stderr || ""}`.trim() || e.message, code: e.status ?? 1 };
+  }
+}
+
+/**
+ * Start a client in one command: clone (or pull) `Thrio/<slug>`, switch to `cms`, install the kit
+ * through install(), install the tools, commit. It never pushes and never touches `main`'s content —
+ * the Vercel demo keeps serving from `main` until /publish.
+ * `run` is injectable so a test never reaches gh, git, npm or the network.
+ */
+export function newProject(slug, { dir, kit = KIT, run = runCommand, home = os.homedir() } = {}) {
+  if (!slug) throw new Error("usage: node scripts/cms.mjs new <slug> [target-dir]");
+  if (!SLUG.test(slug)) throw new Error(`"${slug}" is not a repo name — letters, digits, ".", "_" and "-" only`);
+  const repo = `${ORG}/${slug}`;
+  const target = path.resolve(dir || projectDir(slug, home));
+  if (inside(kit, target)) throw new Error("a client project lives outside the kit, never inside it");
+
+  const steps = [];
+  const must = (label, file, args, cwd, hint) => {
+    const r = run(file, args, cwd);
+    steps.push({ label, ok: r.ok });
+    if (!r.ok) throw new Error(`${label} failed — ${hint}\n  ${(r.out || "").split("\n").slice(0, 3).join("\n  ")}`);
+    return r.out;
+  };
+
+  // Fail here, not halfway through: no gh, no login, no repo.
+  if (!run("gh", ["--version"]).ok) throw new Error("gh is not installed — install the GitHub CLI, then: gh auth login");
+  if (!run("gh", ["auth", "status"]).ok) throw new Error("gh is not authenticated — run: gh auth login (you sign in yourself; never paste a token here)");
+  if (!run("gh", ["repo", "view", repo, "--json", "name"]).ok) throw new Error(`${repo} does not exist, or your gh account cannot see it — check the slug, or that /new-project created the repo`);
+
+  // 1 · the folder: clone it, or pull what is already there
+  const cloned = !fs.existsSync(path.join(target, ".git"));
+  let pull = null;
+  if (cloned) {
+    const here = fs.existsSync(target) ? fs.readdirSync(target).filter((e) => e !== ".DS_Store") : [];
+    if (here.length) throw new Error(`${target} is not empty and is not a git repo — move it aside, or name another folder: node scripts/cms.mjs new ${slug} <dir>`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    must("gh repo clone", "gh", ["repo", "clone", repo, target], undefined, "check the network and that you can read the repo");
+  } else {
+    // A pull that cannot fast-forward is not a reason to stop: the folder is here and the rest still
+    // applies. It is reported so a person can look.
+    const r = run("git", ["pull", "--ff-only"], target);
+    pull = { ok: r.ok, note: r.ok ? "" : (r.out || "").split("\n")[0] };
+    steps.push({ label: "git pull --ff-only", ok: r.ok });
+  }
+
+  // 2 · branch cms — `main` keeps serving the approved demo
+  const hasCms = run("git", ["rev-parse", "--verify", "--quiet", "refs/heads/cms"], target).ok;
+  must(hasCms ? "git switch cms" : "git switch -c cms", "git",
+    hasCms ? ["switch", "cms"] : ["switch", "-c", "cms"], target,
+    "the working tree has changes — commit or stash them, then run this again");
+
+  // 3 · the kit, through install() — sync() when the folder already has it
+  const already = fs.existsSync(path.join(target, LOCK));
+  const kitResult = already ? sync(target, { kit }) : install(target, { kit });
+  steps.push({ label: already ? "cms sync" : "cms install", ok: true });
+
+  // 4 · the tools, once per folder
+  const tools = path.join(target, "tools");
+  must("npm ci --ignore-scripts", "npm", ["ci", "--ignore-scripts"], tools, "Node 22 and tools/package-lock.json are needed");
+  must("npx playwright install chromium", "npx", ["playwright", "install", "chromium"], tools, "run it by hand in tools/ — the browser download may be blocked here");
+
+  // 5 · one commit, never a push
+  const version = kitVersion(kit);
+  const message = `New project from claude-cms ${version}`;
+  must("git add -A", "git", ["add", "-A"], target, "check the folder by hand");
+  const nothing = run("git", ["diff", "--cached", "--quiet"], target).ok;   // exits 1 when something is staged
+  if (!nothing) must("git commit", "git", ["commit", "-m", message], target, "set user.name and user.email for git");
+
+  return { slug, repo, target, version, branch: "cms", cloned, pull, kit: already ? "synced" : "installed", kitResult, committed: !nothing, message, steps };
+}
+
 // ---------- CLI ----------
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (invokedDirectly) {
@@ -217,7 +312,18 @@ if (invokedDirectly) {
   const args = rest.filter((a) => !a.startsWith("--"));
   const flag = (n) => rest.includes(`--${n}`);
   try {
-    if (cmd === "install") {
+    if (cmd === "new") {
+      const r = newProject(args[0] || "", { dir: args[1] });
+      console.log(`${r.cloned ? "cloned" : "pulled"} ${r.repo} \u00b7 branch ${r.branch} \u00b7 kit ${r.kit} (claude-cms ${r.version}) \u00b7 tools installed`);
+      if (r.pull && !r.pull.ok) console.log(`  could not pull: ${r.pull.note} \u2014 look at the folder before you build`);
+      if (r.kitResult?.seeded?.length) console.log(`  seeded: ${r.kitResult.seeded.join(", ")}`);
+      if (r.kitResult?.conflicts?.length) console.log(`  kept local edit(s): ${r.kitResult.conflicts.join(", ")}`);
+      if (r.kitResult?.scripts?.kept?.length) console.log(`  kept your own scripts: ${r.kitResult.scripts.kept.join(", ")} \u2014 check they do the same thing (.claude/rules/stack.md)`);
+      if (r.kitResult?.scripts?.note) console.log(`  ${r.kitResult.scripts.note}`);
+      console.log(r.committed ? `  committed "${r.message}" \u2014 nothing pushed` : "  nothing new to commit");
+      console.log(`Folder: ${r.target}`);
+      console.log(`Next: open that folder alone in Claude, start a new session, then: /start-implement ${r.slug}`);
+    } else if (cmd === "install") {
       const r = install(args[0] || "", { scripts: !flag("no-scripts") });
       console.log(`installed claude-cms ${r.version} into ${r.target} — ${r.managed} kit files, ${r.seeded.length} seeded (${r.seeded.join(", ") || "none"})`);
       if (r.scripts.added?.length) console.log(`  package.json scripts added: ${r.scripts.added.join(", ")}`);
@@ -239,7 +345,7 @@ if (invokedDirectly) {
       for (const f of r.missing) console.log(`  missing: ${f}`);
       process.exitCode = flag("strict") && (r.localEdits.length || r.missing.length || r.outdated.length) ? 1 : 0;
     } else {
-      console.log("usage: cms install <dir> [--no-scripts] | sync <dir> [--force] | check <dir> [--strict]");
+      console.log("usage: cms new <slug> [dir] | install <dir> [--no-scripts] | sync <dir> [--force] | check <dir> [--strict]");
       process.exitCode = cmd ? 1 : 0;
     }
   } catch (e) { console.error(`cms: ${e.message}`); process.exitCode = 1; }

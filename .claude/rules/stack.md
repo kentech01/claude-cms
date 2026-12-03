@@ -14,7 +14,7 @@ Sanity and moves hosting to Cloudflare.
 | Fonts | `next/font`, max 2 families — the landing page's choice stands |
 | Motion | whatever the landing page already uses; one shared reveal component, never a one-off |
 | Icons | one set (the landing page's) |
-| Forms | Worker: honeypot → time-trap → Turnstile → `zod` → Cloudflare `send_email` binding |
+| Forms | Only when there is an inbox. Then a Worker: honeypot → time-trap → Turnstile → `zod` → Cloudflare `send_email` binding. **No inbox → no form and no Worker** |
 | Analytics | Cloudflare Web Analytics (cookieless) |
 
 **Always OK:** `next-sanity`, `@sanity/image-url`, `clsx`, `tailwind-merge`,
