@@ -43,5 +43,5 @@ if (invokedDirectly) {
   const kb = Math.round(fs.statSync(out).size / 1024);
   console.log(`built dist/${name} (${kb} KB) from ${p.tag || p.sha}`);
   console.log("Next: upload it to Thrio OS → /new-project (skill) → claude-cms, and delete the previous zip so nobody installs a stale copy.");
-  console.log(`      The repo stays the source of truth: Thrio/claude-cms @ ${p.tag || p.sha}`);
+  console.log(`      The repo stays the source of truth: kentech01/claude-cms @ ${p.tag || p.sha}`);
 }

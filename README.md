@@ -31,7 +31,7 @@ approved.
 
 ```sh
 # once per machine
-git clone https://github.com/Thrio/claude-cms.git ~/thrio/claude-cms
+git clone https://github.com/kentech01/claude-cms.git ~/thrio/claude-cms
 
 # per client
 gh repo clone Thrio/<slug> ~/thrio/cms/<slug>
