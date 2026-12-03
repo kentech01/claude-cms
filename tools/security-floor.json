@@ -1,0 +1,103 @@
+{
+  "updated": "2026-12-03",
+  "source": "Next.js November 2026 security release of 2026-11-03, fixed in 16.4.5 (Active LTS) and 15.5.29 (Maintenance LTS): seven advisories across 'use cache' / Cache Components, Edge cookies and image optimization (incl. GHSA-7qx7-33qx-rqx2 SVG rejection bypass, GHSA-f3mh-rxg3-f5g2 HttpOnly cookie exposure, GHSA-pc58-hwjq-p385 cross-client response injection). 16.4.6 (2026-11-09) is bug fixes only. React Server Components RCE GHSA-xqc2-xf4c-x3h3 / CVE-2026-126187 (CVSS 4.0 9.5) stays fixed in 19.0.9 / 19.1.10 / 19.2.9 / 19.3.1 for react-server-dom-{webpack,parcel,turbopack}; public proof-of-concept code and active exploitation of unpatched RSC apps were reported in November 2026, so treat anything below this floor as exploitable, not theoretical. sharp floor unchanged. Checked 2026-12-03 against the vercel/next.js and react/react advisory feeds.",
+  "how_to_update": "Monthly, and before every /publish: read the current Next.js and React security advisories, raise the minimums below, change 'updated' to that date, and commit with the advisory IDs. node tools/state.mjs warns 7 days before this date expires and flags it after 30.",
+  "packages": {
+    "next": [
+      {
+        "major": 16,
+        "min": "16.4.5"
+      },
+      {
+        "major": 15,
+        "min": "15.5.29"
+      }
+    ],
+    "react-server-dom-webpack": [
+      {
+        "major": 19,
+        "minor": 0,
+        "min": "19.0.9"
+      },
+      {
+        "major": 19,
+        "minor": 1,
+        "min": "19.1.10"
+      },
+      {
+        "major": 19,
+        "minor": 2,
+        "min": "19.2.9"
+      },
+      {
+        "major": 19,
+        "minor": 3,
+        "min": "19.3.1"
+      },
+      {
+        "major": 19,
+        "min": "19.3.1"
+      }
+    ],
+    "react-server-dom-turbopack": [
+      {
+        "major": 19,
+        "minor": 0,
+        "min": "19.0.9"
+      },
+      {
+        "major": 19,
+        "minor": 1,
+        "min": "19.1.10"
+      },
+      {
+        "major": 19,
+        "minor": 2,
+        "min": "19.2.9"
+      },
+      {
+        "major": 19,
+        "minor": 3,
+        "min": "19.3.1"
+      },
+      {
+        "major": 19,
+        "min": "19.3.1"
+      }
+    ],
+    "react-server-dom-parcel": [
+      {
+        "major": 19,
+        "minor": 0,
+        "min": "19.0.9"
+      },
+      {
+        "major": 19,
+        "minor": 1,
+        "min": "19.1.10"
+      },
+      {
+        "major": 19,
+        "minor": 2,
+        "min": "19.2.9"
+      },
+      {
+        "major": 19,
+        "minor": 3,
+        "min": "19.3.1"
+      },
+      {
+        "major": 19,
+        "min": "19.3.1"
+      }
+    ],
+    "sharp": [
+      {
+        "major": 0,
+        "min": "0.35.5",
+        "note": "workaround for the SVG image-processing RCE"
+      }
+    ]
+  },
+  "rule_format": "A rule with 'minor' applies to that minor line only; a rule without 'minor' covers the rest of the major line."
+}
