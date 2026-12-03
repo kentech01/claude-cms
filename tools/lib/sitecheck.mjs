@@ -112,12 +112,50 @@ export function pageQaFacts(args) {
   const rectOf = (el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top + scrollY), left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height) }; };
   const px = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
   const clipped = (el) => { for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.overflowX !== "visible" || cs.overflow !== "visible") return true; } return false; };
+
+  // ---- things that are on the page but are not what the reader sees ----
+
+  // A skip link or .sr-only label: present for assistive tech, visible only on focus. Measuring it as
+  // layout produced overlapping-text and tap-target findings for something nobody can see.
+  const visuallyHidden = (el) => {
+    const cs = getComputedStyle(el);
+    if (/inset\(\s*50%/.test(cs.clipPath) || /rect\(\s*0(px)?[\s,]/.test(cs.clip)) return true;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 4 && r.height <= 4 && /hidden|clip/.test(cs.overflow)) return true;
+    if (/absolute|fixed/.test(cs.position) && (r.right <= 0 || r.bottom <= 0)) return true;
+    return false;
+  };
+
+  // Content of a collapsed <details> is not on screen; its <summary> is.
+  const inClosedDetails = (el) => {
+    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+      const p = e.parentElement;
+      if (p && p.tagName === "DETAILS" && !p.hasAttribute("open") && e.tagName !== "SUMMARY") return true;
+    }
+    return false;
+  };
+
+  // A fixed or sticky element sits in viewport coordinates while everything else is measured against
+  // the document, so comparing the two invents overlaps and uneven gaps — and it repeats down a
+  // full-page screenshot. Geometry checks leave it out.
+  const pinned = (el) => {
+    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+      if (/fixed|sticky/.test(getComputedStyle(e).position)) return true;
+    }
+    return false;
+  };
+
+  /** Not worth measuring: invisible, hidden-but-focusable, collapsed, or pinned to the viewport. */
+  const measurable = (el, { allowPinned = false } = {}) =>
+    shown(el) && !visuallyHidden(el) && !inClosedDetails(el) && (allowPinned || !pinned(el));
+
   const all = [...scope.querySelectorAll("*")].slice(0, 6000);
 
   const outside = [];
   for (const el of all) {
     if (outside.length >= 8) break;
-    if (!shown(el) || clipped(el)) continue;
+    // Pinned elements are allowed here: a fixed header really can overflow the viewport.
+    if (!measurable(el, { allowPinned: true }) || clipped(el)) continue;
     const r = el.getBoundingClientRect();
     if (!(r.right > vw + 1 || r.left < -1)) continue;
     // Fully off-screen absolute/fixed elements are intentional (skip links, screen-reader text) and cause no overflow.
@@ -129,7 +167,7 @@ export function pageQaFacts(args) {
   for (const el of all) {
     if (texts.length >= 400) break;
     if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 1)) continue;
-    const cs = getComputedStyle(el); if (cs.pointerEvents === "none" || !shown(el)) continue;
+    const cs = getComputedStyle(el); if (cs.pointerEvents === "none" || !measurable(el)) continue;
     texts.push({ el, id: id(el), sel: sel(el), ...rectOf(el) });
   }
   for (const t of texts) t.related = texts.filter((o) => o !== t && (o.el.contains(t.el) || t.el.contains(o.el))).map((o) => o.id);
@@ -137,7 +175,7 @@ export function pageQaFacts(args) {
 
   const centred = [];
   for (const el of scope.querySelectorAll("form, [data-align=center]")) {
-    if (!shown(el)) continue;
+    if (!measurable(el)) continue;
     const p = el.parentElement; if (!p) continue;
     const pr = p.getBoundingClientRect(), r = el.getBoundingClientRect(), pcs = getComputedStyle(p);
     const inner = { left: pr.left + px(pcs.paddingLeft) + px(pcs.borderLeftWidth), right: pr.right - px(pcs.paddingRight) - px(pcs.borderRightWidth) };
@@ -147,22 +185,96 @@ export function pageQaFacts(args) {
     centred.push({ sel: sel(el), leftGap: Math.round(r.left - inner.left), rightGap: Math.round(inner.right - r.right) });
   }
 
+  // ---- spacing, and which of it comes from a declared token ----
+  //
+  // A token like `--gutter: clamp(1rem, 4vw, 2.5rem)` resolves to a fractional px that is neither a
+  // multiple of the base scale nor a round named value, so every clamp gutter on the site reported as
+  // "off-scale". Two things fix that: resolve each spacing token to real px at this viewport (a probe
+  // element, because an unregistered custom property reads back as its own text), and remember which
+  // elements take their spacing from a `var()` / `clamp()` declaration at all.
+  const SPACING_PROPS = ["padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "padding-inline", "padding-block", "padding-inline-start", "padding-inline-end",
+    "margin", "margin-top", "margin-bottom", "margin-inline", "margin-block",
+    "gap", "row-gap", "column-gap"];
+  const TOKEN_FN = /var\(|clamp\(|calc\(|min\(|max\(/;
+
+  // Which collected key each CSS property accounts for, so a token on `padding-inline` excuses the
+  // left and right padding and nothing else. Per property, not per element: a hand-written
+  // `padding-bottom: 37px` on a section whose gutter is a token is still a real finding.
+  const PROP_COVERS = {
+    "padding": ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"],
+    "padding-inline": ["paddingLeft", "paddingRight"],
+    "padding-block": ["paddingTop", "paddingBottom"],
+    "padding-inline-start": ["paddingLeft"], "padding-inline-end": ["paddingRight"],
+    "padding-top": ["paddingTop"], "padding-right": ["paddingRight"],
+    "padding-bottom": ["paddingBottom"], "padding-left": ["paddingLeft"],
+    "margin": ["marginTop", "marginBottom"], "margin-block": ["marginTop", "marginBottom"],
+    "margin-top": ["marginTop"], "margin-bottom": ["marginBottom"],
+    "gap": ["rowGap", "columnGap"], "row-gap": ["rowGap"], "column-gap": ["columnGap"],
+  };
+
+  const tokenNames = new Set(); const tokenRules = [];
+  try {
+    for (const sh of document.styleSheets) {
+      let rules; try { rules = sh.cssRules; } catch (e) { continue; }   // cross-origin sheet
+      for (const rule of rules || []) {
+        const cssText = rule.cssText || "";
+        for (const m of cssText.matchAll(/(--[\w-]*(?:spacing|space|gutter|gap|pad|inset|size)[\w-]*)\s*:/g)) tokenNames.add(m[1]);
+        if (!rule.selectorText || !rule.style || tokenRules.length >= 300) continue;
+        const keys = new Set();
+        for (const p of SPACING_PROPS) {
+          const v = rule.style.getPropertyValue(p);
+          if (v && TOKEN_FN.test(v)) for (const k of (PROP_COVERS[p] || [])) keys.add(k);
+        }
+        if (keys.size) tokenRules.push({ sel: rule.selectorText, keys: [...keys] });
+      }
+    }
+  } catch (e) { /* no stylesheet access */ }
+
+  // Resolve each spacing token to px by measuring it, so clamp()/vw/calc() give their real value here.
+  const named = [];
+  try {
+    const probe = document.createElement("div");
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = "position:absolute;left:-9999px;top:0;height:0;visibility:hidden;pointer-events:none";
+    document.body.appendChild(probe);
+    for (const n of [...tokenNames].slice(0, 150)) {
+      probe.style.width = "0px";
+      probe.style.width = `var(${n})`;
+      const w = parseFloat(getComputedStyle(probe).width);
+      if (Number.isFinite(w) && w > 0) named.push(Math.round(w * 100) / 100);
+    }
+    probe.remove();
+  } catch (e) { /* no body yet */ }
+
+  /** The spacing keys this element takes from a `var()` / `clamp()` declaration. */
+  const tokenKeysFor = (el) => {
+    const out = new Set();
+    for (const p of SPACING_PROPS) {
+      const v = el.style && el.style.getPropertyValue ? el.style.getPropertyValue(p) : "";
+      if (v && TOKEN_FN.test(v)) for (const k of (PROP_COVERS[p] || [])) out.add(k);
+    }
+    for (const r of tokenRules) { try { if (el.matches(r.sel)) for (const k of r.keys) out.add(k); } catch (e) { /* bad selector */ } }
+    return [...out];
+  };
+
   const spacing = [];
   const roots = band ? [band] : [...document.querySelectorAll("[data-band]")];
   for (const root of roots) for (const el of [root, ...root.children]) {
-    if (!shown(el)) continue;
+    if (!measurable(el, { allowPinned: true })) continue;
     const cs = getComputedStyle(el);
     const vals = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "marginTop", "marginBottom", "rowGap", "columnGap"].map((k) => [k, px(cs[k])]).filter(([, v]) => v);
-    spacing.push({ sel: sel(el), vals });
+    spacing.push({ sel: sel(el), vals, tokenKeys: tokenKeysFor(el) });
   }
-  let base = 4; const named = [];
+  let base = 4;
   const rawBase = getComputedStyle(de).getPropertyValue("--spacing").trim();
   if (rawBase) base = /rem$/.test(rawBase) ? px(rawBase) * px(getComputedStyle(de).fontSize) : px(rawBase) || 4;
+  // Round px values declared directly on a token, kept from the original scan.
   try { for (const sh of document.styleSheets) for (const rule of sh.cssRules || []) for (const m of (rule.cssText || "").matchAll(/--(?:spacing|space)-[\w-]+\s*:\s*([\d.]+)(px|rem)/g)) named.push(m[2] === "rem" ? Number(m[1]) * 16 : Number(m[1])); } catch (e) { /* cross-origin sheet */ }
 
   const groups = [];
   for (const p of (band ? [band, ...band.querySelectorAll("*")] : roots.flatMap((r) => [r, ...r.querySelectorAll("*")])).slice(0, 3000)) {
-    const kids = [...p.children].filter(shown);
+    const kids = [...p.children].filter((k) => measurable(k));
     if (kids.length < 3) continue;
     const sig = (k) => k.tagName + "." + ((k.classList && k.classList[0]) || "");
     const s0 = sig(kids[0]);
@@ -174,7 +286,7 @@ export function pageQaFacts(args) {
   const taps = [];
   if (innerWidth <= 480) for (const el of scope.querySelectorAll("a, button, input, select, textarea, summary, [role=button]")) {
     if (taps.length >= 10) break;
-    if (!shown(el) || el.hasAttribute("data-hit-area") || el.type === "hidden") continue;
+    if (!measurable(el, { allowPinned: true }) || el.hasAttribute("data-hit-area") || el.type === "hidden") continue;
     if (el.tagName === "A" && getComputedStyle(el).display === "inline" && el.parentElement && /^(P|LI|SPAN|DD|TD|BLOCKQUOTE)$/.test(el.parentElement.tagName)) continue;
     const r = el.getBoundingClientRect();
     if (r.width < 44 || r.height < 44) taps.push(`${sel(el)} ${Math.round(r.width)}×${Math.round(r.height)}`);

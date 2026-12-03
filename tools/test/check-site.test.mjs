@@ -7,7 +7,7 @@ import { render as renderA11y, WIDTHS } from "../a11y.mjs";
 const facts = (over = {}) => ({
   overflow: { scrollWidth: 390, clientWidth: 390 },
   brokenImages: [], viewportMeta: true, h1: 1, bands: [], pending: [], peerRefs: 0,
-  outside: [], texts: [], centred: [], spacing: [], groups: [], taps: [],
+  outside: [], texts: [], centred: [], spacing: [], groups: [], taps: [], reducedMotion: true,
   heavyImages: [], noAlt: [], imageSlots: [], base: 4, named: [],
   ...over,
 });
@@ -57,6 +57,34 @@ test("stand-ins always block; PENDING and empty slots get stricter at publish", 
 test("an off-centre block is reported past the tolerance, not inside it", () => {
   assert.equal(judge(facts({ centred: [{ sel: "form", leftGap: 100, rightGap: 102 }] }), rt()).length, 0);
   assert.equal(sev(judge(facts({ centred: [{ sel: "form", leftGap: 80, rightGap: 120 }] }), rt()), "Off-centre"), "HIGH");
+});
+
+test("spacing from a declared token is not off-scale, whatever px it resolves to", () => {
+  // A clamp() gutter resolves to a fractional px that is on no round scale — the shape that produced
+  // most of the HIGH noise. Flagged when authored as a raw value, accepted when it comes from a token.
+  // clamp(1rem, 3.5vw, 2.5rem) at 391px resolves to 13.7px: off every round scale, and correct.
+  const clampGutter = [{ sel: "section.hero", vals: [["paddingLeft", 13.7], ["paddingRight", 13.7]] }];
+  assert.equal(sev(judge(facts({ spacing: clampGutter }), rt()), "Off-scale spacing"), "HIGH", "a raw 13.7px is still reported");
+  const viaToken = clampGutter.map((s) => ({ ...s, tokenKeys: ["paddingLeft", "paddingRight"] }));
+  assert.deepEqual(judge(facts({ spacing: viaToken }), rt()), [], "the same value through var()/clamp() is not");
+  // Resolving the token to px also clears it, with no tokenKeys at all.
+  assert.deepEqual(judge(facts({ spacing: clampGutter, named: [13.7] }), rt()), []);
+});
+
+test("a token gutter excuses only its own properties, not the whole element", () => {
+  // Verified in a browser: clamp(1rem, 4.3vw, 3rem) at 391px → 16.813px left/right, with a
+  // hand-written padding-bottom: 37px on the same section. The gutter is fine; the 37px is not.
+  const f = judge(facts({
+    spacing: [{
+      sel: "[band rooms] section",
+      vals: [["paddingRight", 16.813], ["paddingLeft", 16.813], ["paddingBottom", 37]],
+      tokenKeys: ["paddingRight", "paddingLeft"],
+    }],
+  }), rt());
+  const found = f.find((x) => x.check === "Off-scale spacing");
+  assert.equal(found?.severity, "HIGH", "the hand-written value is still reported");
+  assert.match(found.detail, /paddingBottom 37px/);
+  assert.ok(!/16\.81/.test(found.detail), "the clamp gutter is not named");
 });
 
 test("off-scale spacing and uneven sibling gaps are HIGH", () => {

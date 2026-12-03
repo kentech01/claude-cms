@@ -18,7 +18,14 @@ Sanity and moves hosting to Cloudflare.
 | Analytics | Cloudflare Web Analytics (cookieless) |
 
 **Always OK:** `next-sanity`, `@sanity/image-url`, `clsx`, `tailwind-merge`,
-`class-variance-authority`, plus whatever the landing repo already depends on. Anything else → ask.
+`class-variance-authority`, `eslint`, `eslint-config-next`, `zod`, plus whatever the landing repo
+already depends on. Anything else → ask. (`npm run lint` needs the two eslint packages and the form
+rules need `zod` — the kit must not stop a run to ask for its own requirements.)
+
+**An advisory nobody can fix** — 11 highs arrive as a peer dependency of `sanity` — is **accepted in
+writing**, not ignored: an entry in `security-advisories.json` with what it covers, `why`,
+`accepted_by` and a `review_by` date, plus the same decision in `PLAN.md` → Decisions. `preship
+--audit` then counts it as an accepted WARN. No review date, or a past one, and it is a HIGH again.
 
 **No server.** Publishing in Sanity triggers a **Workers Builds deploy hook**, which rebuilds the
 static site. That is the whole revalidation story.
@@ -39,8 +46,19 @@ in `package.json`, lockfile committed, `npm ci` clean on a fresh copy.
 | `typecheck` | `tsc --noEmit` |
 | `verify` | `npm run lint && npm run typecheck && npm run build` *(chained inside the script, never in a call)* |
 | `build:mock` | `CONTENT_SOURCE=mock next build` |
-| `studio:validate` | `npm --prefix studio exec sanity -- schema validate` |
-| `studio:typegen` | `npm --prefix studio exec sanity -- typegen generate` |
+| `studio:validate` | `npm --prefix studio run validate` |
+| `studio:typegen` | `npm --prefix studio run typegen` |
 | `cms:state` | `node tools/state.mjs` |
+| `serve:out` | `node tools/serve-out.mjs` — `out/` at `http://127.0.0.1:4321/` for a person to click through, until Ctrl-C |
+
+**`studio/package.json` defines its own scripts**, because `npm --prefix studio exec sanity -- …` runs
+the CLI with the *repo root* as its working directory and it fails with `ProjectRootNotFoundError`. A
+script inside `studio/package.json` runs in `studio/`:
+
+| In `studio/package.json` | Runs |
+|---|---|
+| `dev` · `build` | `sanity dev` · `sanity build` |
+| `validate` | `sanity schema validate` |
+| `typegen` | `sanity schema extract --enforce-required-fields --force && sanity typegen generate` *(the extract must come first — `typegen generate` reads `schema.json`)* |
 
 Never a script that deploys, pushes, or deletes — `preship.mjs` flags those. Deploying is `/publish`.

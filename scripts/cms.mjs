@@ -40,9 +40,39 @@ export const KIT_SCRIPTS = {
   "typecheck": "tsc --noEmit",
   "verify": "npm run lint && npm run typecheck && npm run build",
   "build:mock": "CONTENT_SOURCE=mock next build",
-  "studio:validate": "npm --prefix studio exec sanity -- schema validate",
-  "studio:typegen": "npm --prefix studio exec sanity -- typegen generate",
+  // `npm --prefix studio exec sanity -- …` resolves the binary but runs it with the repo root as the
+  // working directory, so the Sanity CLI cannot find studio/sanity.config.ts and fails with
+  // ProjectRootNotFoundError. A script defined *inside* studio/package.json runs in studio/, which is
+  // what the CLI needs — so the kit calls that instead.
+  "studio:validate": "npm --prefix studio run validate",
+  "studio:typegen": "npm --prefix studio run typegen",
   "cms:state": "node tools/state.mjs",
+  // A fixed-port server for a PERSON to click through out/ in a browser. check-site and a11y use
+  // their own throwaway port; this one is stable so a tab stays usable.
+  "serve:out": "node tools/serve-out.mjs",
+};
+
+/**
+ * Scripts the standalone Studio defines in `studio/package.json`.
+ *
+ * `typegen` must extract the schema first: `typegen generate` reads `schema.json`, so without a fresh
+ * extract it types the previous schema (or fails on the first run). `--enforce-required-fields` makes a
+ * required field non-optional in the generated types, and `--force` overwrites the existing extract.
+ */
+export const STUDIO_SCRIPTS = {
+  "dev": "sanity dev",
+  "build": "sanity build",
+  "validate": "sanity schema validate",
+  "typegen": "sanity schema extract --enforce-required-fields --force && sanity typegen generate",
+  // Point the local Studio at the free TEST project. There was no legal way to do this before:
+  // settings deny reading a .env file, and only a script may carry a VAR=value prefix. So the two
+  // targets live in studio/sanity.config.ts as committed, NON-SECRET ids (the site already ships the
+  // project id as NEXT_PUBLIC_SANITY_PROJECT_ID) and a script selects one. Every call stays plain.
+  "preview": "SANITY_STUDIO_TARGET=test sanity dev --port 3333",
+  "build:test": "SANITY_STUDIO_TARGET=test sanity build",
+  // seed.ts takes --target=test, or --project=<id> for an id that is not in the config. Its write
+  // token comes from the environment at run time: never a flag, never logged, never committed.
+  "seed:test": "sanity exec scripts/seed.ts -- --target=test",
 };
 
 // The kit's own tests and working files stay in the kit: a client repo gets only what a run needs.

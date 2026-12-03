@@ -19,7 +19,7 @@ is wrong.
 ```
 siteSettings  (singleton)   name · NAP · phone · whatsapp · email · socials · nav labels · defaultSeo
 page                        title · slug · seo · sections[]
-sections[]                  one block type per band archetype found in the landing page
+sections[]                  one block type per archetype: the landing page's bands + the new ones PLAN.md approved
 <collection>                only if PLAN.md asks for one (news · projects · menu · team)
 seo  (object, shared)       title · description · ogImage · noIndex
 ```
@@ -29,6 +29,11 @@ testimonial row, CTA band and contact band become `heroBlock`, `featureStripBloc
 `testimonialsBlock`, `ctaBlock`, `contactBlock`. Each block's fields are exactly the slots that
 archetype has — heading, body, media, CTA — and nothing else. Every block gets a **preview** (title +
 subtitle + media) so the editor can tell sections apart in the list.
+
+**The archetype list is the landing page's bands plus the new archetypes `PLAN.md` → New section
+archetypes approved.** A new one is simply one more block under this same contract — slots only, a
+preview, copy-budget validation — with its component built from the locked tokens and the existing UI
+primitives. Not in that approved list → no block, no section.
 
 Copy budgets from the landing page become validation hints: `Rule.max(<n>)` with a description like
 "fits on one line at 390px". That is how you stop a 120-character headline from breaking the hero.

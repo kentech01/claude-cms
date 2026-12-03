@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { scan, render, looksSecret, sourceFiles } from "../preship.mjs";
+import { scan, render, looksSecret, sourceFiles, sanityTokens, judgeAudit, auditFindings } from "../preship.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cms-preship-"));
 const write = (root, rel, text) => { fs.mkdirSync(path.join(root, path.dirname(rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
@@ -131,6 +131,90 @@ test("a kit file edited inside the client repo is reported", () => {
   write(root, "CLAUDE.md", "# changed\n");
   write(root, "claude-cms.lock", JSON.stringify({ version: "1.0.0", files: { "CLAUDE.md": "0".repeat(64) } }));
   assert.ok(has(scan(root), "Kit file edited here"));
+});
+
+// Real sha512 integrity hashes whose base64 happens to contain a word-boundary "sk" followed by 20+
+// token characters — the shape that produced four false BLOCKERs on every package-lock.json.
+const INTEGRITY_LINES = [
+  `      "integrity": "sha512-s1BJECnLAIKrYohhAiATm62MUnvGVjtSDDxBGi+RL8EGd+2LY1zx+skFBsg4htjaQxEUjKmIqwWHFCy+XfVzRw==",`,
+  `      "integrity": "sha512-skO4DNuH24EWcnTELz6TmAC0xO2kjtIR4UfTzFX+2RVny1pzoSM2uP/xR6jtY68OFTAgFaOU716RUfI2BSSp+Q==",`,
+  `      "integrity": "sha512-skNrjlrQmWVWdmkq6TOzkh6HY41gSgh8TIJIr3S0/WWoQW+olpsefkLuO3fGNFZrvjNc6jLvgoZuM1OOmLR0iA==",`,
+];
+
+test("sanityTokens ignores base64 digests and still finds a real token", () => {
+  for (const line of INTEGRITY_LINES) {
+    assert.deepEqual(sanityTokens(line, { lockfile: true }), [], "a lockfile integrity line holds no token");
+    assert.deepEqual(sanityTokens(line), [], "and it is not a token outside a lockfile either");
+  }
+  const token = "sk" + "Ab3".repeat(12);
+  assert.deepEqual(sanityTokens(`SANITY_WRITE_TOKEN="${token}"`), [token], "a token-shaped value is still found");
+  assert.deepEqual(sanityTokens(`  const t = '${token}';`), [token]);
+  assert.deepEqual(sanityTokens(`"integrity": "sha512-xx${token}"`, { lockfile: true }), [], "integrity lines are skipped in a lockfile");
+});
+
+test("a real lockfile yields no BLOCKER, a token-shaped value still does", () => {
+  const root = cleanRepo();
+  const lock = ["{", `  "name": "acme",`, `  "lockfileVersion": 3,`, `  "packages": {`, ...INTEGRITY_LINES, "  }", "}"].join("\n");
+  write(root, "package-lock.json", lock);
+  const clean = scan(root).filter((f) => f.severity === "BLOCKER");
+  assert.deepEqual(clean, [], `a real integrity line is not a credential (got ${JSON.stringify(clean)})`);
+
+  write(root, "src/sanity/seed.ts", `const token = "sk${"Ab3".repeat(12)}";\n`);
+  const f = scan(root);
+  assert.ok(has(f, "Sanity token in the repo"), "a token-shaped value is still a BLOCKER");
+  assert.equal(f.filter((x) => x.check === "Sanity token in the repo").length, 1, "and exactly one");
+});
+
+// npm audit --json, trimmed to what judgeAudit reads: 11 highs arriving under sanity's tree.
+const AUDIT = {
+  metadata: { vulnerabilities: { high: 2, critical: 0 } },
+  vulnerabilities: {
+    "get-it": { severity: "high", via: [{ url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc", title: "x" }] },
+    "lodash.template": { severity: "high", via: [{ url: "https://github.com/advisories/GHSA-dddd-eeee-ffff" }] },
+    "something-moderate": { severity: "moderate", via: [{ url: "https://github.com/advisories/GHSA-9999-9999-9999" }] },
+  },
+};
+const future = "2027-06-01";
+const past = "2020-01-01";
+const accept = (root, entries) => write(root, "security-advisories.json", JSON.stringify({ accepted: entries }));
+
+test("an unfixable advisory can be accepted, with a reason and a review date", () => {
+  const root = cleanRepo();
+  const open = () => judgeAudit(AUDIT, root).filter((f) => f.check === "npm audit");
+
+  assert.deepEqual(auditFindings(AUDIT).map((f) => f.package).sort(), ["get-it", "lodash.template"], "only high and critical");
+  assert.equal(open().length, 1, "with no acceptances both highs are open");
+  assert.match(open()[0].detail, /2 high\/critical/);
+
+  // By package name, and by advisory id — both match.
+  accept(root, [
+    { package: "get-it", why: "peer of sanity; no visitor path", accepted_by: "Ken", review_by: future },
+    { advisory: "GHSA-dddd-eeee-ffff", why: "build-time only", accepted_by: "Ken", review_by: future },
+  ]);
+  let f = judgeAudit(AUDIT, root);
+  assert.deepEqual(f.filter((x) => x.check === "npm audit"), [], "every high is accounted for");
+  assert.equal(f.find((x) => x.check === "Accepted advisory")?.severity, "WARN", "accepted ones are a WARN, not silence");
+  assert.match(f.find((x) => x.check === "Accepted advisory").detail, /2 high\/critical accepted/);
+
+  // A moderate is not counted either way.
+  assert.ok(!JSON.stringify(f).includes("something-moderate"));
+});
+
+test("an acceptance that is vague or expired does not count", () => {
+  const root = cleanRepo();
+  const detailFor = (entries) => { accept(root, entries); return judgeAudit(AUDIT, root).filter((x) => x.check === "Accepted advisory"); };
+
+  for (const [entry, why] of [
+    [{ package: "get-it", accepted_by: "Ken", review_by: future }, "no reason given"],
+    [{ package: "get-it", why: "peer dep", review_by: future }, "nobody accepted it"],
+    [{ package: "get-it", why: "peer dep", accepted_by: "Ken" }, "no review date"],
+    [{ package: "get-it", why: "peer dep", accepted_by: "Ken", review_by: past }, "the review date has passed"],
+  ]) {
+    const f = detailFor([entry]);
+    assert.equal(f[0]?.severity, "HIGH", why);
+    // ...and the advisory itself is still open.
+    assert.ok(judgeAudit(AUDIT, root).some((x) => x.check === "npm audit"), `${why}: the high is still reported`);
+  }
 });
 
 test("render counts by severity and always ends with a Next line", () => {

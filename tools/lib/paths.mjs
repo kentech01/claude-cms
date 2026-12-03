@@ -81,6 +81,44 @@ export function writeJsonInside(root, rel, value) {
   return writeInside(root, rel, JSON.stringify(value, null, 2) + "\n");
 }
 
+// ---------- repo layout ----------
+//
+// Next.js supports the App Router at `src/app/` and at `app/` in the repo root, and the landing repos
+// /new-project builds use the root form, with `components/` and `lib/` beside it and the approved copy
+// in `lib/`. The kit accepts **both** rather than moving files in phase A: a move rewrites every import
+// in a repo the client has already approved, on a branch whose `main` is still serving the demo, and it
+// lands before any check has run — so a phase F regression would have two possible causes instead of
+// one. Detect the layout, then speak the repo's own paths back to the user.
+
+const CODE_DIRS = ["app", "components", "sanity"];
+
+/**
+ * Which layout this repo uses, and how to name a path inside it.
+ * `base` is `"src"` or `""`, so `under("app")` gives `"src/app"` or `"app"`.
+ */
+export function layout(root) {
+  const has = (rel) => fs.existsSync(path.join(root, rel));
+  const base = CODE_DIRS.some((d) => has(`src/${d}`)) ? "src"
+    : CODE_DIRS.some((d) => has(d)) ? ""
+      : has("src") ? "src" : "";
+  const under = (...parts) => path.posix.join(base, ...parts.map(String));
+  // The approved copy: `src/content` in the kit's own shape, `lib/` in the landing repos.
+  const contentDir = ["content", "lib", "data"].map((d) => under(d)).find((d) => has(d)) || under("content");
+  return { base, under, contentDir, label: base ? "src/" : "repo root" };
+}
+
+/** True when `rel` exists under this repo's code root, whichever layout it uses. */
+export function hasCode(root, rel) {
+  return fs.existsSync(path.join(root, "src", rel)) || fs.existsSync(path.join(root, rel));
+}
+
+/** The code roots to walk for a repo-wide scan, in the order they should be read. */
+export function codeRoots(root) {
+  const { base } = layout(root);
+  if (base) return ["src"];
+  return [...CODE_DIRS, "content", "lib", "data"].filter((d) => fs.existsSync(path.join(root, d)));
+}
+
 /** Walk files under dir (no symlink following). */
 export function walkFiles(dir, out = []) {
   if (!fs.existsSync(dir)) return out;

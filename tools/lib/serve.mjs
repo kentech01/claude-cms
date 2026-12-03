@@ -18,7 +18,13 @@ export function resolveStatic(dir, urlPath) {
   return null;
 }
 
-export async function serveStatic(dirRel, root = process.cwd()) {
+/**
+ * @param {string} dirRel  the export folder, e.g. "out"
+ * @param {string} root    the repo
+ * @param {{port?: number}} opts  0 (the default) takes any free port; a fixed port gives a person a
+ *   URL they can keep open in a browser while they click through the site.
+ */
+export async function serveStatic(dirRel, root = process.cwd(), { port = 0 } = {}) {
   const dir = resolveInside(root, dirRel);
   if (!fs.existsSync(path.join(dir, "index.html"))) throw new Error(`${dirRel}/index.html not found — run npm run build first`);
   const server = http.createServer((req, res) => {
@@ -32,6 +38,9 @@ export async function serveStatic(dirRel, root = process.cwd()) {
     res.writeHead(200, { "content-type": TYPES[path.extname(file).toLowerCase()] || "application/octet-stream" });
     fs.createReadStream(file).pipe(res);
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => { server.removeListener("error", reject); resolve(); });
+  });
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((r) => server.close(r)) };
 }

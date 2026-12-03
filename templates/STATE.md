@@ -31,9 +31,15 @@ Status: `ok` · `needs review` (3 rounds or 45 minutes reached — reason in the
 
 `/publish` reads this table: it needs a `clean` row whose commit matches the current `HEAD`.
 
-| Date | Commit | Result | BLOCKER | HIGH | axe serious/critical | Editor path | Note |
-|---|---|---|---|---|---|---|---|
-| | | | | | | | |
+Result is the **exact word** `clean` or `not clean` — the gate matches that cell, so "clean (2
+explained)" or "mostly clean" counts as not clean. A run is `clean` when **BLOCKER is 0 and every HIGH
+is either fixed or explained**; an explained HIGH still allows a clean result. Explaining one means
+writing the finding and why it is right as-is in `PLAN.md` → Decisions and counting it below — not
+waving it through.
+
+| Date | Commit | Result | BLOCKER | HIGH | Explained HIGH | axe serious/critical | Editor path | Note |
+|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | |
 
 ## Run log
 
