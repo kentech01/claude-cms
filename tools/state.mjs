@@ -59,6 +59,77 @@ function headSha(root) {
   catch { return null; }
 }
 
+/**
+ * How many pages besides the landing one a single landing archetype may appear on (rule D2b).
+ * The point is not tidiness: a site whose About, Services and Contact are the landing page's bands in a
+ * different order is the one thing a client notices, and the cap is what makes that visible in the plan
+ * before anything is built.
+ */
+export const REUSE_CAP = 3;
+
+/** The landing page's own row — route `/`, or a page called Home. It is exempt from both checks. */
+const isLanding = (row) =>
+  (row[1] || "").replace(/[`*\s]/g, "") === "/" || /^home\b/i.test((row[0] || "").replace(/[`*]/g, "").trim());
+
+const clean = (t) => t.replace(/[`*_]/g, "").replace(/\s+/g, " ").trim().replace(/^[\s—–-]+|[\s—–-]+$/g, "");
+
+/**
+ * Which archetype each page uses, from the Sitemap table's Sections cell — the one place the plan says
+ * it. `· name `reuse`` and `· name `new`` are the two shapes; prose after the marker is ignored.
+ *
+ * Reports the two ways a plan breaks rules D2 and D2b, so they are visible before approval:
+ *   - `noNew`   — a page built only from landing archetypes, with nothing designed for its own job
+ *   - `overCap` — one landing archetype carried across more pages than the cap allows
+ * Plus `unmarked`, a section the plan never marked `reuse` or `new`, which makes the count unknowable.
+ *
+ * Rows a later stage fills (`[e.g. …]`, `[REQUIRED]`), rows with no sections at all (the 404 and the
+ * privacy shell) and the landing row itself are all skipped.
+ */
+export function archetypeUse(plan, { cap = REUSE_CAP } = {}) {
+  const pages = [];
+  for (const row of tableRows(section(plan, "Sitemap"))) {
+    const cell = row[3] || "";
+    const page = clean(row[1] || "") || clean(row[0] || "");
+    if (!page || isLanding(row)) continue;
+    if (!clean(cell)) continue;                            // no sections: a code shell
+    if (/\[(e\.g\.|REQUIRED)/i.test(cell)) continue;        // still a template placeholder
+
+    const sections = [], unmarked = [];
+    for (const part of cell.split("·")) {
+      const text = clean(part);
+      if (!text) continue;
+      const m = text.match(/^(.*?)\s*\b(reuse|new)\b/i);
+      if (!m || !clean(m[1])) { unmarked.push(text); continue; }
+      sections.push({ archetype: clean(m[1]).toLowerCase(), kind: m[2].toLowerCase() });
+    }
+    if (sections.length || unmarked.length) pages.push({ page, sections, unmarked });
+  }
+
+  const use = new Map();
+  for (const p of pages) {
+    for (const sec of p.sections) {
+      if (!use.has(sec.archetype)) use.set(sec.archetype, { archetype: sec.archetype, kinds: new Set(), pages: [] });
+      const u = use.get(sec.archetype);
+      u.kinds.add(sec.kind);
+      if (!u.pages.includes(p.page)) u.pages.push(p.page);
+    }
+  }
+
+  const usage = [...use.values()]
+    .map((u) => ({ archetype: u.archetype, kind: u.kinds.has("new") ? (u.kinds.has("reuse") ? "both" : "new") : "reuse", pages: u.pages, count: u.pages.length }))
+    .sort((a, b) => b.count - a.count || a.archetype.localeCompare(b.archetype));
+
+  return {
+    pages,
+    usage,
+    // A page needs at least one archetype that is new *to it*.
+    noNew: pages.filter((p) => p.sections.length && !p.sections.some((x) => x.kind === "new")).map((p) => p.page),
+    // Only a reused archetype can break the cap: a new one is designed for the page it is on.
+    overCap: usage.filter((u) => u.kind !== "new" && u.count > cap),
+    unmarked: pages.flatMap((p) => p.unmarked.map((text) => ({ page: p.page, text }))),
+  };
+}
+
 /** Routes the plan says are live, from the Sitemap table. */
 export function liveRoutes(plan) {
   return tableRows(section(plan, "Sitemap"))
@@ -115,6 +186,16 @@ export function tooling(root, { probe = true } = {}) {
     if (edited.length) add("HIGH", `${edited.length} kit file(s) edited here: ${edited.slice(0, 3).join(", ")}${edited.length > 3 ? " …" : ""}`, "undo them; kit changes belong in claude-cms");
   } catch { /* no lock yet */ }
 
+  // Sections written before 1.3.0 carry no `reuse`/`new` mark, so the reuse cap (D2b) cannot be read
+  // for them. That is worth saying — but as a WARN, never as a stage message: a plan from an earlier
+  // kit would otherwise be dragged back to the model stage by a `cms sync`, hiding the real stage.
+  const unmarked = archetypeUse(read(root, "PLAN.md")).unmarked;
+  if (unmarked.length) {
+    const first = unmarked.slice(0, 2).map((u) => `${u.page} "${u.text}"`).join(", ");
+    add("WARN", `${unmarked.length} section(s) in PLAN.md Sitemap not marked reuse/new (${first}) — the reuse cap cannot be counted`,
+      "mark each section `reuse` or `new` (see .kit-updates/ for the current template)");
+  }
+
   try {
     const pkg = JSON.parse(read(root, "package.json"));
     const odd = Object.entries(pkg.scripts || {}).filter(([, v]) => /wrangler deploy|vercel |git push|curl |rm -rf/.test(v)).map(([k]) => k);
@@ -154,6 +235,16 @@ export function stageStatus(root) {
     if (tableRows(model).some((r) => r.some(unfilled))) m.push("Content model rows not filled");
     if (!/Confirmed:\s*✅/.test(model)) m.push("Content model not marked Confirmed in PLAN.md");
     if (tableRows(section(plan, "Band inventory")).some((r) => r.some(unfilled))) m.push("Band inventory not filled (phase B)");
+
+    // Rules D2 and D2b, read off the Sitemap: every page needs a section designed for its own job, and
+    // no landing archetype may be carried across more than REUSE_CAP pages besides the landing.
+    const use = archetypeUse(plan);
+    for (const page of use.noNew) {
+      m.push(`${page}: built only from landing archetypes — every page needs at least one archetype new to it (D2)`);
+    }
+    for (const u of use.overCap) {
+      m.push(`archetype "${u.archetype}" is reused on ${u.count} pages besides the landing (cap ${REUSE_CAP}): ${u.pages.join(", ")} — one of them needs its own section (D2b)`);
+    }
     S.model = m;
   }
 

@@ -36,7 +36,9 @@ preview, copy-budget validation — with its component built from the locked tok
 primitives. Not in that approved list → no block, no section.
 
 Copy budgets from the landing page become validation hints: `Rule.max(<n>)` with a description like
-"fits on one line at 390px". That is how you stop a 120-character headline from breaking the hero.
+"fits on one line at 390px". That is how you stop a 120-character headline from breaking the hero. A new
+archetype gets a budget the same way — measured from the landing page's equivalent slot — so the copy
+written for a new page is validated exactly like the approved copy (`.claude/rules/page-copy.md`).
 
 Image fields: `hotspot: true`, and `alt` **required** (`seo.md` and axe both depend on it).
 
@@ -48,28 +50,28 @@ the client loses work. Before that, a correction is cheap.
 
 ## Reading it
 
-- `src/sanity/client.ts` — `next-sanity` client, `useCdn: true`, read at **build time** only.
-- `src/sanity/queries.ts` — **one** GROQ module. Every query lives here, none inline in a component.
+- `<code>/sanity/client.ts` — `next-sanity` client, `useCdn: true`, read at **build time** only.
+- `<code>/sanity/queries.ts` — **one** GROQ module. Every query lives here, none inline in a component.
 - After any schema change: `npm run studio:validate` then `npm run studio:typegen`. Untyped GROQ
   results are a BLOCKER — they are how a renamed field becomes a blank page in production.
 - A public dataset needs no token in the site. Never put a token in the site.
 
 ## Mock mode — the site builds with no cloud project
 
-`CONTENT_SOURCE=mock` makes `src/sanity/` read typed fixtures from `src/sanity/mock/*.json` instead of
+`CONTENT_SOURCE=mock` makes `<code>/sanity/` read typed fixtures from `<code>/sanity/mock/*.json` instead of
 the API. The fixtures have **the same shape as the GROQ results** and are seeded from the landing page's
 approved copy — that is what makes `/test` work on any machine, offline, with no client account. Keep
 them in step: a GROQ change means a fixture change, in the same commit. `/test` builds both ways.
 
 The Studio **UI** always needs a hosted dataset (Sanity has no offline Studio). For UI work use the
-**free test project**, never a client's real one.
+**shared Thrio test project** (`tools/thrio.json`, rule B15), never a client's real one.
 
 ## Publish → rebuild
 
-A Sanity webhook calls a Cloudflare **Workers Builds deploy hook**
-(`POST https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/<ID>`). The URL is a secret and
-lives only in the webhook settings. Tell the client the rebuild time in minutes — editors need to know
-their change is not instant.
+Publishing in Sanity calls a Cloudflare **Workers Builds deploy hook**, which rebuilds the site
+(`stack.md`; `publish-cloudflare` creates it). That URL is a **secret** and lives only in the webhook
+settings (B6). Tell the client the rebuild time in minutes — editors need to know their change is not
+instant.
 
 ## Access and seed
 

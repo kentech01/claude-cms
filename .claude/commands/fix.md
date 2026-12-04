@@ -8,7 +8,7 @@ occurrence fixed out of four. Follow every step. Never say "fixed" without step 
    it → ask once, with your best guess as the default.
 3. **Root cause**, not the symptom (1–2 lines). "The reveal fires on the first screen" is a symptom;
    "`ScrollReveal` wraps the hero" is a cause.
-4. **Every occurrence.** Grep the pattern across `src/` and `studio/`. List every related error from
+4. **Every occurrence.** Grep the pattern across the code root and `studio/`. List every related error from
    `npm run verify` and `node tools/check-site.mjs`. Nothing is dismissed as unrelated without being
    listed first.
 5. **Fix surgically.** Change only what you named. A global problem is fixed sitewide in one pass, then

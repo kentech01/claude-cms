@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { install, sync, check, newProject, projectDir, mergeScripts, managedFiles, kitVersion, KIT, LOCK, KIT_SCRIPTS, STUDIO_SCRIPTS, ORG } from "./cms.mjs";
+import { install, sync, check, newProject, projectDir, remoteRepo, mergeScripts, managedFiles, kitVersion, KIT, LOCK, KIT_SCRIPTS, STUDIO_SCRIPTS, ORG } from "./cms.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `cms-${name}-`));
 
@@ -162,20 +162,33 @@ test("mergeGitignore adds only the missing kit lines and keeps the rest", async 
 /**
  * A fake command runner: every call is recorded and nothing reaches gh, git, npm or the network.
  * `fail` lists command prefixes that exit non-zero — which for `git diff --cached --quiet` is how
- * "there is something to commit" is spelled.
+ * "there is something to commit" is spelled. `out` maps a command prefix to its stdout, which is how
+ * `git remote get-url origin` and a dirty `git status --porcelain` are spelled.
  */
-function fakeRun({ fail = [], onClone } = {}) {
+function fakeRun({ fail = [], out = {}, onClone } = {}) {
   const calls = [];
   const run = (file, args, cwd) => {
     const line = [file, ...args].join(" ");
     calls.push({ line, cwd });
     if (file === "gh" && args[0] === "repo" && args[1] === "clone" && onClone) onClone(args[3]);
     const ok = !fail.some((f) => line.startsWith(f));
-    return { ok, out: ok ? "" : `${line}: refused` };
+    const hit = Object.keys(out).find((k) => line.startsWith(k));
+    return { ok, out: ok ? (hit ? out[hit] : "") : `${line}: refused` };
   };
   run.calls = calls;
   run.lines = () => calls.map((c) => c.line);
   return run;
+}
+
+/** A folder that looks like an existing landing clone: a git repo with app/, components/ and lib/. */
+function landingClone(name = "landing") {
+  const dir = tmp(name);
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  for (const rel of ["app/page.tsx", "components/blocks/hero.tsx", "lib/copy.ts"]) {
+    fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), "// landing\n");
+  }
+  return dir;
 }
 
 test("new clones the repo, branches cms, installs the kit and tools, then commits once", () => {
@@ -253,6 +266,7 @@ test("new pulls and syncs a folder that is already a project, and takes a target
   assert.ok(run.lines().includes("git switch cms"), "an existing cms branch is switched to, not created");
   assert.ok(!run.lines().some((l) => l.includes("switch -c")));
   assert.ok(!run.lines().some((l) => l.includes("clone")));
+  assert.ok(!run.lines().some((l) => l.startsWith("gh ")), "an existing clone needs no GitHub call at all");
   assert.equal(r.message, "New project from claude-cms 1.1.0");
 });
 
@@ -272,4 +286,110 @@ test("new reports a pull that could not fast-forward and carries on", () => {
 test("projectDir keeps every client under ~/thrio/cms and ORG is the shared account", () => {
   assert.equal(projectDir("acme", "/h"), path.join("/h", "thrio", "cms", "acme"));
   assert.equal(ORG, "Thrio");
+});
+
+// ---------- new, against the existing landing repo (the documented path) ----------
+
+test("new adopts the existing landing clone: no GitHub call, pull, branch cms, kit, one commit", () => {
+  const kit = fakeKit(), home = tmp("home"), dir = landingClone();
+  const run = fakeRun({
+    fail: ["git rev-parse", "git diff --cached"],          // no cms branch yet; something to commit
+    out: { "git remote get-url origin": "git@github.com:Thrio/villa-bora.git\n" },
+  });
+  const r = newProject("villa-bora", { kit, home, dir, run });
+
+  assert.equal(r.adopted, true, "the folder was adopted, not cloned");
+  assert.equal(r.cloned, false);
+  assert.equal(r.target, path.resolve(dir));
+  assert.equal(r.remote, "git@github.com:Thrio/villa-bora.git");
+  assert.equal(r.repo, "Thrio/villa-bora", "the repo comes from the clone's own remote");
+  assert.equal(r.kit, "installed");
+  assert.equal(r.branch, "cms");
+
+  assert.deepEqual(run.lines(), [
+    "git remote get-url origin",
+    "git status --porcelain",
+    "git pull --ff-only",
+    "git rev-parse --verify --quiet refs/heads/cms",
+    "git switch -c cms",
+    "npm ci --ignore-scripts",
+    "npx playwright install chromium",
+    "git add -A",
+    "git diff --cached --quiet",
+    `git commit -m New project from claude-cms ${kitVersion(kit)}`,
+  ], "no gh --version, no gh auth status, no gh repo view, no clone");
+
+  assert.ok(fs.existsSync(path.join(dir, LOCK)), "the kit is installed into the landing repo itself");
+  assert.ok(fs.existsSync(path.join(dir, "PLAN.md")));
+  assert.ok(fs.existsSync(path.join(dir, "app/page.tsx")), "the landing code is untouched");
+  assert.ok(fs.existsSync(path.join(dir, "lib/copy.ts")), "and so is its copy in lib/ — nothing moved into src/");
+  assert.ok(!fs.existsSync(path.join(dir, "src")), "no second repo and no src/ migration");
+  assert.ok(!run.lines().some((l) => /\bpush\b/.test(l)), "new never pushes");
+});
+
+test("new syncs a landing clone that already has the kit, still without GitHub", () => {
+  const kit = fakeKit(), home = tmp("home"), dir = landingClone();
+  install(dir, { kit, scripts: false });
+  fs.writeFileSync(path.join(kit, ".claude/commands/test.md"), "# /test v2\n");
+  fs.writeFileSync(path.join(kit, "VERSION"), "1.3.0\n");
+
+  const run = fakeRun({ fail: ["git diff --cached"], out: { "git remote get-url origin": "https://github.com/Thrio/villa-bora\n" } });
+  const r = newProject("villa-bora", { kit, home, dir, run });
+
+  assert.equal(r.kit, "synced", "a second run refreshes the kit instead of failing");
+  assert.deepEqual(r.kitResult.updated, [".claude/commands/test.md"]);
+  assert.equal(r.repo, "Thrio/villa-bora", "an https remote parses too");
+  assert.ok(!run.lines().some((l) => l.startsWith("gh ")));
+  assert.equal(r.committed, true);
+});
+
+test("new stops on a dirty landing repo before it touches anything", () => {
+  const kit = fakeKit(), home = tmp("home"), dir = landingClone();
+  const run = fakeRun({ out: { "git status --porcelain": " M app/page.tsx\n?? notes.md\n" } });
+
+  assert.throws(() => newProject("villa-bora", { kit, home, dir, run }), /uncommitted changes/);
+  assert.throws(() => newProject("villa-bora", { kit, home, dir, run: fakeRun({ out: { "git status --porcelain": " M app/page.tsx\n" } }) }), /commit or stash/);
+
+  assert.ok(!fs.existsSync(path.join(dir, LOCK)), "the kit was not installed");
+  assert.ok(!fs.existsSync(path.join(dir, "PLAN.md")), "and nothing was seeded");
+  assert.ok(!run.lines().some((l) => /switch|add -A|commit|npm/.test(l)), "it stops before the branch, the kit and the commit");
+});
+
+test("new accepts a slug that is not the GitHub repo name, and says so", () => {
+  const kit = fakeKit(), home = tmp("home"), dir = landingClone();
+  const run = fakeRun({
+    fail: ["git rev-parse", "git diff --cached"],
+    out: { "git remote get-url origin": "git@github.com:kentech01/kbi-prishtine-web.git\n" },
+  });
+  const r = newProject("kbi-prishtine", { kit, home, dir, run });
+
+  assert.equal(r.slugMatchesRemote, false, "the mismatch is reported, not fatal");
+  assert.equal(r.repo, "kentech01/kbi-prishtine-web", "the remote is the truth about the repo");
+  assert.equal(r.slug, "kbi-prishtine", "the slug stays the project name /start-implement is given");
+  assert.equal(r.kit, "installed", "the run finished");
+  assert.ok(!run.lines().some((l) => l.startsWith("gh ")), "nothing checked the slug against GitHub");
+});
+
+test("new without a dir still clones, and a clone of an empty folder is never dirty-checked", () => {
+  const kit = fakeKit(), home = tmp("home");
+  const run = fakeRun({
+    fail: ["git rev-parse", "git diff --cached"],
+    onClone: (d) => fs.mkdirSync(path.join(d, ".git"), { recursive: true }),
+  });
+  const r = newProject("acme", { kit, home, run });
+  assert.equal(r.adopted, false);
+  assert.equal(r.repo, "Thrio/acme", "with nothing on disk the slug names the repo to clone");
+  assert.ok(run.lines().some((l) => l.startsWith("gh repo view")), "the gh prechecks still guard the clone path");
+  assert.ok(!run.lines().includes("git status --porcelain"));
+  assert.ok(!run.lines().includes("git pull --ff-only"));
+});
+
+test("remoteRepo reads owner/name out of every remote shape, and null out of nonsense", () => {
+  assert.equal(remoteRepo("git@github.com:Thrio/villa-bora.git"), "Thrio/villa-bora");
+  assert.equal(remoteRepo("https://github.com/Thrio/villa-bora.git"), "Thrio/villa-bora");
+  assert.equal(remoteRepo("https://github.com/Thrio/villa-bora"), "Thrio/villa-bora");
+  assert.equal(remoteRepo("ssh://git@github.com/Thrio/villa-bora.git"), "Thrio/villa-bora");
+  assert.equal(remoteRepo("https://github.com/Thrio/villa-bora/"), "Thrio/villa-bora");
+  assert.equal(remoteRepo(""), null);
+  assert.equal(remoteRepo(null), null);
 });

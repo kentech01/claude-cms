@@ -14,7 +14,7 @@ description: >-
 
 1. `STATE.md` → Test runs has a **`clean`** row for the current commit.
 2. `STATE.md` → Approvals has the coordinator's **publish go-ahead** row filled.
-3. No `[[PENDING]]` in `src/`; `public/_peer/` does not exist.
+3. No `[[PENDING]]` under the code root; `public/_peer/` does not exist.
 4. `PLAN.md` → Ops has the domain, the Sanity project ID and the form inbox — or `N/A`, which means no
    form was built and there is none to test. The domain is supplied here, at publish, not at intake.
 
@@ -31,7 +31,7 @@ memory is not a source. Same for `next-sanity` behaviour through Context7.
 `wrangler.jsonc`:
 
 - `assets.directory = "./out"`, with the SPA/404 behaviour matching the static export
-- with a form: `main = "src/worker.ts"` and `assets.run_worker_first = ["/api/*"]`
+- with a form: `main = "src/worker.ts"` (the Worker's real path in the landing repos — a literal file, not a `<code>/` path) and `assets.run_worker_first = ["/api/*"]`
 - no inbox, so no form: **no `main`, no `/api/*` route, no Worker secrets** — assets only
 - **no secrets in this file, ever**
 

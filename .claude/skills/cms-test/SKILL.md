@@ -72,7 +72,7 @@ node tools/preship.mjs --audit
 ```
 
 Security floor age and `next` / React versions · secrets or anything that looks like a key in
-`NEXT_PUBLIC_*` · `.env*` tracked in git · `public/_peer/` stand-ins · `[[PENDING]]` in `src/` ·
+`NEXT_PUBLIC_*` · `.env*` tracked in git · `public/_peer/` stand-ins · `[[PENDING]]` under the code root ·
 `public/_headers` present with CSP, HSTS, nosniff, Referrer-Policy, Permissions-Policy ·
 `dangerouslyAllowSVG` · package scripts that deploy, push or delete · `npm audit` high and critical in
 runtime dependencies · kit files edited in the client repo.
@@ -109,10 +109,11 @@ machine it is in the report, so nobody waits for a URL that was never going to o
 
 ## The editor path (needs the test Sanity project)
 
-On the **free test project** — never a client's real one, and pointed there by
-`npm --prefix studio run preview` (`sanity-studio` § 6: the two targets are committed, non-secret ids
-in `studio/sanity.config.ts`; seeding is `npm --prefix studio run seed:test`). An editor must be able
-to:
+On the shared **test project** — never a client's real one. It lives in organisation `okvwvvxjr` like
+every client project (B7b) and was created the same way, by a person with the `sanity` CLI, never
+through MCP. Point the Studio at it with `npm --prefix studio run preview` (`sanity-studio` § 6: the two
+targets are committed, non-secret ids in `studio/sanity.config.ts`; seeding is
+`npm --prefix studio run seed:test`). An editor must be able to:
 
 1. create a page, give it a slug, add sections, publish it
 2. reorder two sections and see the new order after the rebuild
@@ -120,8 +121,9 @@ to:
 4. hit a validation message when a required field is empty — and understand it
 5. find the new page in the sitemap
 
-Not set up yet → say so and leave it open. `/publish` will not pass without it; a CMS nobody can edit
-is not a CMS.
+Not set up yet → say so and leave it open, naming what is missing: the test project id in
+`studio/sanity.config.ts`, or the project itself (`sanity init --organization okvwvvxjr`, by a person).
+`/publish` will not pass without this path; a CMS nobody can edit is not a CMS.
 
 ## Verdict
 

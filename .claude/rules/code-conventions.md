@@ -1,6 +1,6 @@
 # Code conventions
 
-Read before writing anything in `src/` or `studio/`. The landing page set the style — match it rather
+Read before writing anything under the repo's code root or in `studio/`. The landing page set the style — match it rather
 than importing habits from elsewhere. Hard rule: **tokens only**, no raw px, hex, durations or easings
 in markup.
 
@@ -13,14 +13,19 @@ in markup.
   never imports the Sanity client, never fetches, never hardcodes copy. The page (a Server Component)
   queries once and passes down. This is what makes a band testable in mock mode.
 - **Either layout, never a move.** Next.js supports the App Router at `src/app/` and at `app/` in the
-  repo root. The landing repos use the root form, with `components/` and `lib/` beside it and the
-  approved copy in `lib/`; the kit's own examples are written `src/…`. **Follow the layout the repo
-  already has** — do not move files into `src/` (or out of it) in phase A or later. A move rewrites
-  every import in a repo the client has already approved, on the branch whose `main` is still serving
-  the demo, before a single check has run; and in phase F it would leave a regression with two possible
-  causes instead of one. The check tools detect both (`tools/lib/paths.mjs` → `layout`), so read a kit
-  path like `src/sanity/queries.ts` as "`sanity/queries.ts` under this repo's code root".
-- Folders, under that code root: `components/blocks/` (bands) · `components/ui/` ·
+  repo root. The landing repos `/new-project` builds use the root form, with `components/` and `lib/`
+  beside it and the approved copy in `lib/`. **Follow the layout the repo already has** — never move a
+  file into the code root or out of it, in phase A or later. A move rewrites every import in a repo the
+  client has already approved, on the branch whose `main` is still serving the live page, before a
+  single check has run; and in phase F it would leave a regression with two possible causes instead of
+  one (rule A7). The check tools detect both (`tools/lib/paths.mjs` → `layout`).
+- **`<code>/` is this kit's way of writing the code root.** It is `src/` in a repo that has `src/app/`,
+  and *nothing at all* in a repo with `app/` at the root. So `<code>/sanity/queries.ts` means
+  `src/sanity/queries.ts` in the first and `sanity/queries.ts` in the second — and `<code>/app/page.tsx`
+  means `src/app/page.tsx` or `app/page.tsx`. Resolve it **once**, from what the repo already has, and
+  write only that form. Creating the other one is the migration this rule forbids, done by accident:
+  a repo that ends up with both `app/` and `src/app/` has two routers and builds the wrong one.
+- Folders, under `<code>/`: `components/blocks/` (bands) · `components/ui/` ·
   `components/motion/` · `sanity/` (client, queries, mock). Copy lives wherever the repo keeps it —
   `content/` or `lib/`.
 - Every band root keeps its `data-band="<archetype>"` (or the landing page's existing value) — the check

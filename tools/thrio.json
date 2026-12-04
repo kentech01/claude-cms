@@ -1,11 +1,12 @@
 {
   "sanity_org": "Thrio",
+  "sanity_org_id": "okvwvvxjr",
   "sanity_test_project": {
     "id": "",
     "dataset": "production",
     "name": "Thrio CMS test"
   },
-  "why": "One shared Sanity project for Studio UI work and the /test editor path, reused by every client run — never a client's real project. A project ID and a dataset name are not secrets (the site ships the ID as NEXT_PUBLIC_SANITY_PROJECT_ID); a token is, and no token belongs in this file, in any repo, or in chat.",
-  "how_to_fill": "Once, by a person, signed in as themselves: `sanity projects create \"Thrio CMS test\"` (or sanity.io/manage -> New project, in the Thrio org), then paste the project ID into sanity_test_project.id here in the kit and commit. Never through the Sanity MCP server: create_project returns a read AND a write token in its reply, so both land in the session transcript (.claude/rules/mcp.md rule 2a).",
+  "why": "One shared Sanity project for Studio UI work and the /test editor path, reused by every client run \u2014 never a client's real project. sanity_org_id is the organisation EVERY client project is created inside (rule B7b), this test project included. A project ID, an organisation ID and a dataset name are not secrets (the site ships the project ID as NEXT_PUBLIC_SANITY_PROJECT_ID); a token is, and no token belongs in this file, in any repo, or in chat.",
+  "how_to_fill": "Once, by a person, signed in as themselves: `sanity init --organization okvwvvxjr` (or sanity.io/manage -> New project, with the Thrio organisation selected), then paste the project ID into sanity_test_project.id here in the kit and commit. `sanity organizations list` confirms the organisation ID. Never through the Sanity MCP server: create_project returns a read AND a write token in its reply, so both land in the session transcript, and it takes no organisation at all (.claude/rules/mcp.md rule 2a).",
   "used_by": "studio/sanity.config.ts TARGETS.test (via SANITY_STUDIO_TARGET=test), npm --prefix studio run preview / build:test / seed:test, and /test step 10. Empty id means the editor path cannot run: say so and leave that step open."
 }

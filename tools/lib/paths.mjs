@@ -116,7 +116,10 @@ export function hasCode(root, rel) {
 export function codeRoots(root) {
   const { base } = layout(root);
   if (base) return ["src"];
-  return [...CODE_DIRS, "content", "lib", "data"].filter((d) => fs.existsSync(path.join(root, d)));
+  // A root-layout repo can still hold a `src/`: the landing repos put the form Worker in
+  // `src/worker.ts`, because wrangler's `main` names a literal file. A repo-wide sweep — the
+  // `[[PENDING]]` check at the publish gate — has to see it, or a stand-in ships inside the Worker.
+  return [...CODE_DIRS, "content", "lib", "data", "src"].filter((d) => fs.existsSync(path.join(root, d)));
 }
 
 /** Walk files under dir (no symlink following). */

@@ -27,7 +27,7 @@ part that needs a person.
 ## Per client
 
 - The site reads a **public** Sanity dataset at build time. No API token belongs in the site.
-- UI work on the Studio uses the **free test project**, never the client's real one.
+- UI work on the Studio uses the **shared Thrio test project** (`tools/thrio.json`), never the client's real one.
 - The form inbox used while testing is a Thrio test address, not the client's.
 - Nothing is deployed before the coordinator's go-ahead row is in `STATE.md`.
 

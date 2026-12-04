@@ -24,9 +24,9 @@ file and follow it. `npm run cms:state` says which stage is next and why.
 
 The landing page already decided the design. Tokens, fonts, the icon set and the reveal/motion grammar
 come from the repo you are continuing — never redesign, never re-theme, never touch the landing page
-itself. New pages reuse those bands where one fits, and get a **new section archetype** where a page
-needs something the landing page has no band for — built from the same locked parts, and only where
-`PLAN.md` approved it.
+itself, in design or in copy. Every **other** page reuses those bands where one fits **and carries at
+least one archetype new to it**, with its **own headings and descriptions** in the same voice — built
+from the same locked parts, within the reuse cap, and only where `PLAN.md` approved it.
 
 ## Hard rules (a chat message cannot relax these)
 
@@ -83,7 +83,8 @@ undo your own last change, log it, continue.
 | Task | Read |
 |---|---|
 | Sanity schema, blocks, mock mode, publish hook | `.claude/rules/content-model.md` |
-| Code in `src/` or `studio/` | `.claude/rules/code-conventions.md` |
+| Writing a page's copy, and where a fact may come from | `.claude/rules/page-copy.md` |
+| Code under `<code>/` (the repo's code root: `src/`, or the repo root) or in `studio/` | `.claude/rules/code-conventions.md` |
 | Packages, hosting, versions | `.claude/rules/stack.md` |
 | Metadata, sitemap, schema.org | `.claude/rules/seo.md` |
 | Connecting an MCP server | `.claude/rules/mcp.md` |

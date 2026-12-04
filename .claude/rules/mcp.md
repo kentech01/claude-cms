@@ -41,11 +41,16 @@ person's everyday browser or profile.
 
    | Way | How |
    |---|---|
-   | `sanity` CLI | the operator runs `sanity init` / `sanity projects create` themselves, signed in as themselves |
-   | the web page | sanity.io/manage → New project |
+   | `sanity` CLI | the operator runs `sanity init --organization okvwvvxjr` themselves, signed in as themselves |
+   | the web page | sanity.io/manage → New project, organisation **Thrio** (`okvwvvxjr`) |
 
-   Then record the project **ID** and dataset in `PLAN.md` → Ops — those are not secrets — and keep
-   every token out of the repo, the chat and `.mcp.json`.
+   Both put the project in the **one organisation every client project belongs to** (B7b):
+   `okvwvvxjr`, recorded in `.env.example` as `SANITY_ORGANIZATION_ID` and confirmable with
+   `sanity organizations list`. `create_project` takes no organisation at all, which is a second reason
+   not to use it.
+
+   Then record the project **ID**, the dataset and the organisation id in `PLAN.md` → Ops — none of
+   them is a secret — and keep every token out of the repo, the chat and `.mcp.json`.
 
    The rest of the Sanity MCP server stays useful once the project exists: reading the schema,
    querying and editing documents. It is **creating the project** that is forbidden, and any other MCP

@@ -21,7 +21,7 @@ at the thing they approved, and a half-finished CMS site is never visible to the
 
 | Area | Landing | After the CMS run |
 |---|---|---|
-| Content | `src/content/*.ts` | Sanity, read at build time; the same copy becomes the mock fixtures |
+| Content | the repo's copy module (`content/` or `lib/`) | Sanity, read at build time; the same copy becomes the mock fixtures |
 | Bands | hardcode their content | take typed props from the page's one GROQ query |
 | Pages | Home (+ privacy, 404) | the full sitemap, `page.sections[]` driven |
 | Metadata | per-file | `generateMetadata` from Sanity `seo` + `siteSettings.defaultSeo` |

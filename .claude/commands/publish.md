@@ -5,7 +5,7 @@ Read: skill `publish-cloudflare`, then `editor-handoff`. Gate:
 
 1. `STATE.md` → Test runs has a `clean` row for the current commit.
 2. `STATE.md` → Approvals has the coordinator's **publish go-ahead** row filled.
-3. No `[[PENDING]]` left in `src/` and `public/_peer/` does not exist.
+3. No `[[PENDING]]` left under the code root and `public/_peer/` does not exist.
 4. `PLAN.md` → Ops has the domain, the Sanity project ID and the form inbox — or `N/A`, which means no
    form was built and there is none to test.
 

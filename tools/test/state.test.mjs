@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { section, tableRows, liveRoutes, stageStatus, currentStage, report, render, isClean, STAGES } from "../state.mjs";
+import { section, tableRows, liveRoutes, archetypeUse, stageStatus, currentStage, report, render, isClean, REUSE_CAP, STAGES } from "../state.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cms-state-"));
 const write = (root, rel, text) => { fs.mkdirSync(path.join(root, path.dirname(rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
@@ -32,7 +32,7 @@ const PLAN_CONFIRMED = `# PLAN.md — Acme · CMS site
 | Page | Route | Status | Sections | Content source | Visitor action |
 |---|---|---|---|---|---|
 | Home | \`/\` | live | hero | Sanity page | call |
-| About | \`/about\` | live | hero | Sanity page | read |
+| About | \`/about\` | live | hero \`reuse\` · story \`new\` | Sanity page | read |
 | Shop | \`/shop\` | deferred | — | — | — |
 
 ## Content model
@@ -231,6 +231,123 @@ test("[[PENDING]] is found in either layout", () => {
     write(root, rel, "export const x = \"[[PENDING: hours]]\";\n");
     assert.ok(stageStatus(root).publish.some((m) => /\[\[PENDING\]\]/.test(m)), `found in ${rel}`);
   }
+});
+
+test("[[PENDING]] in the form Worker is found in a root-layout repo", () => {
+  // The landing repos keep `app/` at the root and the Worker at `src/worker.ts`. A sweep that walked
+  // only the root code dirs missed it, so a stand-in could ship inside the Worker.
+  const root = tmp();
+  write(root, "PLAN.md", PLAN_CONFIRMED);
+  write(root, "STATE.md", STATE_INTAKE_OK);
+  write(root, "app/page.tsx", "export default () => null;\n");
+  write(root, "src/worker.ts", "const to = \"[[PENDING: form inbox]]\";\n");
+  const m = stageStatus(root).publish.filter((x) => /\[\[PENDING\]\]/.test(x));
+  assert.equal(m.length, 1, "the publish gate sees it");
+  assert.match(m[0], /worker\.ts/, "and names the file");
+});
+
+
+/** A Sitemap section with the given rows, for the archetype checks. */
+const sitemap = (rows) => `## Sitemap
+
+| Page | Route | Status | Sections (archetype · reuse/new) | Content source | Visitor action |
+|---|---|---|---|---|---|
+${rows.map((r) => `| ${r.join(" | ")} |`).join("\n")}
+
+## Content model
+`;
+
+const HOME_ROW = ["Home", "`/`", "live", "the landing page's bands, in order · all `reuse` — **never redesigned**", "Sanity `page`", "the CTA"];
+
+test("archetypeUse reads the reuse count off the Sitemap and skips what it should", () => {
+  const plan = sitemap([
+    HOME_ROW,
+    ["About", "`/about`", "live", "hero `reuse` · story `reuse` · team grid `new`", "Sanity `page`", "read"],
+    ["Services", "`/services`", "live", "hero `reuse` · service detail list `new`", "Sanity `page`", "pick"],
+    ["Contact", "`/contact`", "live", "hero `reuse` · hours/location `new` — plus the form only if there is an inbox", "Sanity `page`", "call"],
+    ["Privacy", "`/privacy`", "live", "—", "code shell", "read"],
+    ["Terms", "`/terms`", "live", "[e.g. hero `reuse`]", "Sanity `page`", "read"],
+  ]);
+  const r = archetypeUse(plan);
+
+  assert.deepEqual(r.pages.map((p) => p.page), ["/about", "/services", "/contact"],
+    "the landing row, a code shell and an unfilled placeholder are all skipped");
+  assert.deepEqual(r.usage[0], { archetype: "hero", kind: "reuse", pages: ["/about", "/services", "/contact"], count: 3 });
+  assert.deepEqual(r.usage.find((u) => u.archetype === "hours/location"),
+    { archetype: "hours/location", kind: "new", pages: ["/contact"], count: 1 },
+    "prose after the marker is not part of the name");
+  assert.deepEqual(r.noNew, [], "every page has one of its own");
+  assert.deepEqual(r.overCap, [], `three pages is inside the cap of ${REUSE_CAP}`);
+  assert.deepEqual(r.unmarked, []);
+});
+
+test("archetypeUse flags a page with no section of its own, and an archetype over the cap", () => {
+  const plan = sitemap([
+    HOME_ROW,
+    ["About", "`/about`", "live", "hero `reuse` · story `reuse`", "Sanity `page`", "read"],
+    ["Services", "`/services`", "live", "hero `reuse` · feature strip `reuse`", "Sanity `page`", "pick"],
+    ["Gallery", "`/gallery`", "live", "hero `reuse` · gallery `reuse`", "Sanity `page`", "look"],
+    ["Contact", "`/contact`", "live", "hero `reuse` · contact `reuse`", "Sanity `page`", "call"],
+  ]);
+  const r = archetypeUse(plan);
+
+  assert.deepEqual(r.noNew, ["/about", "/services", "/gallery", "/contact"], "all four are landing bands reordered");
+  assert.deepEqual(r.overCap.map((u) => [u.archetype, u.count]), [["hero", 4]], `4 pages > cap ${REUSE_CAP}`);
+
+  // A new archetype is never capped: it was designed for the page it is on.
+  const withNew = archetypeUse(sitemap([
+    HOME_ROW,
+    ["A", "`/a`", "live", "faq `new`", "Sanity `page`", "read"],
+    ["B", "`/b`", "live", "faq `new`", "Sanity `page`", "read"],
+    ["C", "`/c`", "live", "faq `new`", "Sanity `page`", "read"],
+    ["D", "`/d`", "live", "faq `new`", "Sanity `page`", "read"],
+  ]), { cap: 1 });
+  assert.deepEqual(withNew.overCap, []);
+  assert.deepEqual(withNew.noNew, []);
+});
+
+test("an unmarked plan is a WARN, not a stage — a pre-1.3.0 PLAN.md keeps its real stage", () => {
+  // Villa Bora's plan was written before the marks existed. A sync must not drag it back to model.
+  const root = tmp();
+  write(root, "PLAN.md", PLAN_CONFIRMED.replace(
+    "| About | `/about` | live | hero `reuse` · story `new` | Sanity page | read |",
+    "| About | `/about` | live | hero · story · FAQ | Sanity page | read |"));
+  write(root, "STATE.md", STATE_INTAKE_OK);
+  const s = stageStatus(root);
+  assert.deepEqual(s.model, [], "an unmarked section does not block the model stage");
+
+  const warns = report(root, { probe: false }).tooling.filter((t) => t.level === "WARN" && /not marked reuse\/new/.test(t.msg));
+  assert.equal(warns.length, 1, "it is reported once, as a WARN");
+  assert.match(warns[0].msg, /3 section\(s\)/);
+  assert.match(warns[0].msg, /\/about/);
+});
+
+test("archetypeUse reports a section nobody marked reuse or new", () => {
+  const r = archetypeUse(sitemap([
+    HOME_ROW,
+    ["About", "`/about`", "live", "hero · story `new`", "Sanity `page`", "read"],
+  ]));
+  assert.deepEqual(r.unmarked, [{ page: "/about", text: "hero" }]);
+  assert.deepEqual(r.noNew, [], "the marked one still counts");
+});
+
+test("the model stage blocks on D2 and D2b, and clears when the plan is fixed", () => {
+  const root = tmp();
+  const bad = PLAN_CONFIRMED.replace(
+    "| About | `/about` | live | hero `reuse` · story `new` | Sanity page | read |",
+    ["| About | `/about` | live | hero `reuse` | Sanity page | read |",
+      "| Services | `/services` | live | hero `reuse` | Sanity page | pick |",
+      "| Gallery | `/gallery` | live | hero `reuse` | Sanity page | look |",
+      "| Contact | `/contact` | live | hero `reuse` | Sanity page | call |"].join("\n"));
+  write(root, "PLAN.md", bad);
+  write(root, "STATE.md", STATE_INTAKE_OK);
+  const m = stageStatus(root).model;
+  assert.equal(m.filter((x) => /at least one archetype new to it/.test(x)).length, 4, "one per page");
+  assert.ok(m.some((x) => /"hero" is reused on 4 pages besides the landing \(cap 3\)/.test(x)), m.join("\n"));
+  assert.equal(currentStage(stageStatus(root)), "model", "nothing is built on a plan that breaks D2");
+
+  write(root, "PLAN.md", PLAN_CONFIRMED);
+  assert.deepEqual(stageStatus(root).model, [], "the shipped fixture plan obeys both rules");
 });
 
 test("isClean accepts only a Result cell that says clean", () => {
