@@ -70,6 +70,12 @@ and exit 0**, which is what makes the tool safe in the landing flow, where token
 approved page. Anchors, ids, comments and anything inside `clamp()` / `min()` / `max()` / `calc()` are
 not findings. Tested in `tools/test/system-lint.test.mjs`.
 
+It is **step 8 of `/test`**, in the one shared `test.md` both kits use rather than a second copy — so a
+from-scratch run is gated on it and a landing-page run is not disturbed, because the skip makes the
+step a no-op wherever there is no token file. `.claude/settings.json` allows it by name, since a run
+that stops for approval in the middle of `/test` is a run nobody is there to finish. Steps 9 to 12
+shifted by one; `/test` already read `--pages <all routes>`, so nothing was needed for that half.
+
 **`scripts/cms.mjs` — flows, and a verb for the new one**
 
 - **`FLOWS`** makes a kit a layer rather than a copy. `flowFiles()` resolves what a project gets: the
