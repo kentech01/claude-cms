@@ -1,6 +1,6 @@
 # claude-cms
 
-**Version 1.2.0.** Turns a client's approved landing page into a complete website with a CMS, in the
+**Version 1.3.0.** Turns a client's approved landing page into a complete website with a CMS, in the
 client's own repo, with three commands.
 
 Stack is locked: **Next.js** (static export) + **Tailwind v4** + **Sanity** (standalone Studio) +

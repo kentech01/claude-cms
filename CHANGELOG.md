@@ -1,11 +1,75 @@
 # Changelog
 
+## 1.3.0 — 2026-12-04
+
+Same Villa Bora run, second round of feedback: the kit asked nine questions whose answer was always the
+default, and each one ended a run that could have finished. They are now written defaults, each with a
+guard test so it cannot drift back into a question.
+
+**Nine questions the run no longer asks (rules D2b, C9a, C9b, E2b, B14, B15)**
+
+The Villa Bora run stopped nine times for an answer that was always the same. Each one is now a written
+default, and a guard test keeps it from drifting back into a question:
+
+- **Intake decides, it does not ask** (`cms-intake` step 4, phase D). Six defaults go into `PLAN.md`
+  marked `default` and the run continues: the seven-page sitemap · the sections per page · **no**
+  collection · **no** age gate · the **Thrio** organisation · **build with the copy that exists**.
+  Phase D's `Needs you:` is `nothing`. Only a client brief **in the repo** changes a default — a hunch
+  never does, and the user can correct any of it later, which before content exists costs nothing. The
+  intake row in `STATE.md` reads `defaults (not asked)`; a *publish* go-ahead is still the user's own
+  words.
+- **A new page's intro copy comes from the landing page, word for word** (`cms-pages` step 3). Those
+  sentences are already approved, so reusing one invents nothing — but never paraphrased, never two
+  halves stitched into a claim they never made, never one whose facts do not hold on that page. Each
+  reuse is logged in `PLAN.md` → Decisions and in the client message, to confirm later; a slot no
+  landing sentence fits stays `PendingText`.
+- **The client message is always a file, never sent**: `docs/client-message.md`, written and committed
+  at phase H of every run — what was built, every `[[PENDING]]`, every empty `ImageSlot`, every reused
+  sentence, every default taken. A person sends it (`CLAUDE.md` rule 6). No "shall I draft it?".
+- **`/test` fixes what it finds** (`test.md`, `cms-test`). Every BLOCKER and HIGH that needs no client
+  input is fixed in the same run, the step re-run, and the run reported as it ended — three rounds at
+  most. Only a finding needing a **client fact or file** (a `[[PENDING]]`, not a question) or whose fix
+  would change the approved design reaches `Needs you:`.
+- **Audit highs are patched, not discussed** (`stack.md`, `preship`). `fixAvailable` with a version →
+  an exact-version `overrides` entry, `npm install`, `npm run verify`; `preship --audit` now names that
+  version in the finding (`get-it (high → 8.6.6) — patch 1 with an exact-version overrides entry`).
+  Only what has no patch inside the major is accepted in `security-advisories.json`, with the kit's
+  default approver and a 90-day `review_by` — so the 11 `sanity` peer-dependency highs still get
+  accepted in writing, without asking who approves and until when. A fix needing a major bump of
+  `next` or `sanity` stays a person's decision.
+- **One shared Thrio test Sanity project**, its ID in the kit at `tools/thrio.json` — never a client's
+  real project, never one per run, never created through MCP. `sanity-studio` reads the ID from there
+  instead of asking for it; an empty ID means the editor path is reported as not runnable. **Ken fills
+  it once**, with `sanity projects create "Thrio CMS test"` or sanity.io/manage, and commits the ID (it
+  is not a secret — a token would be, and none goes in that file).
+
+**Also**
+
+- `preship --audit` names the version to override in an audit finding
+  (`get-it (high → 8.6.6) — patch 1 with an exact-version overrides entry`), and says "no patch inside
+  the major — accept each" when npm offers none. `fixAvailable: true` counts as no patch: it can mean a
+  major bump, which is a person's decision.
+- Four new guard tests in `scripts/kit-lint.test.mjs`: intake's step 4 has a default for each of the
+  six and no numbered question survives it; the "fix these now?" question is gone from `/test` and
+  `cms-test`; phase H names `docs/client-message.md` and says never to send it; `tools/thrio.json`
+  parses, has an id field and a dataset, explains how to fill it, and holds no token.
+- `/start-implement` reads ~7971 of its 8000-token budget, and this round paid for itself:
+  `stack.md`'s two script tables became a line pointing at `package.json` (the scripts are installed
+  there, so the table was a copy), and the six defaults live in `cms-intake` rather than being repeated
+  in the command. There is no room left — a further rule belongs in a file the command does not name
+  (`code-conventions.md`, `seo.md`, `mcp.md`, `docs/RULES.md`), or something has to come out.
+
+**Upgrading a project:** `node scripts/cms.mjs sync <project>`. `templates/PLAN.md` and
+`templates/STATE.md` changed again — PLAN's Sitemap and New section archetypes now say the defaults are
+not asked, its Decisions table carries example rows for them, and STATE's intake approval reads
+`defaults (not asked)` — so both land in `.kit-updates/`. `tools/thrio.json` is a new kit file and
+syncs in; **fill its test-project ID once, in the kit**, never in a project. 75 tests.
+
 ## 1.2.0 — 2026-12-03
 
 The first run on a real client (Villa Bora, kit 1.1.0) fed back three things: the `/publish` gate was
 noise, every new page came out as the landing page's bands reordered, and `check-site` reported about
-105 HIGH findings of which most were false. A second round of the same feedback removed the nine
-questions that stopped the run for an answer that was always the default.
+105 HIGH findings of which most were false.
 
 **The `/publish` gate actually gates now**
 
@@ -134,64 +198,20 @@ every page, and written into `code-conventions.md` → Page openings, `cms-pages
 - a **snapped rail** has `scroll-padding-inline: var(--gutter)`, so the first card is not flush to the
   viewport edge.
 
-**Nine questions the run no longer asks (rules D2b, C9a, C9b, E2b, B14, B15)**
-
-The Villa Bora run stopped nine times for an answer that was always the same. Each one is now a written
-default, and a guard test keeps it from drifting back into a question:
-
-- **Intake decides, it does not ask** (`cms-intake` step 4, phase D). Six defaults go into `PLAN.md`
-  marked `default` and the run continues: the seven-page sitemap · the sections per page · **no**
-  collection · **no** age gate · the **Thrio** organisation · **build with the copy that exists**.
-  Phase D's `Needs you:` is `nothing`. Only a client brief **in the repo** changes a default — a hunch
-  never does, and the user can correct any of it later, which before content exists costs nothing. The
-  intake row in `STATE.md` reads `defaults (not asked)`; a *publish* go-ahead is still the user's own
-  words.
-- **A new page's intro copy comes from the landing page, word for word** (`cms-pages` step 3). Those
-  sentences are already approved, so reusing one invents nothing — but never paraphrased, never two
-  halves stitched into a claim they never made, never one whose facts do not hold on that page. Each
-  reuse is logged in `PLAN.md` → Decisions and in the client message, to confirm later; a slot no
-  landing sentence fits stays `PendingText`.
-- **The client message is always a file, never sent**: `docs/client-message.md`, written and committed
-  at phase H of every run — what was built, every `[[PENDING]]`, every empty `ImageSlot`, every reused
-  sentence, every default taken. A person sends it (`CLAUDE.md` rule 6). No "shall I draft it?".
-- **`/test` fixes what it finds** (`test.md`, `cms-test`). Every BLOCKER and HIGH that needs no client
-  input is fixed in the same run, the step re-run, and the run reported as it ended — three rounds at
-  most. Only a finding needing a **client fact or file** (a `[[PENDING]]`, not a question) or whose fix
-  would change the approved design reaches `Needs you:`.
-- **Audit highs are patched, not discussed** (`stack.md`, `preship`). `fixAvailable` with a version →
-  an exact-version `overrides` entry, `npm install`, `npm run verify`; `preship --audit` now names that
-  version in the finding (`get-it (high → 8.6.6) — patch 1 with an exact-version overrides entry`).
-  Only what has no patch inside the major is accepted in `security-advisories.json`, with the kit's
-  default approver and a 90-day `review_by` — so the 11 `sanity` peer-dependency highs still get
-  accepted in writing, without asking who approves and until when. A fix needing a major bump of
-  `next` or `sanity` stays a person's decision.
-- **One shared Thrio test Sanity project**, its ID in the kit at `tools/thrio.json` — never a client's
-  real project, never one per run, never created through MCP. `sanity-studio` reads the ID from there
-  instead of asking for it; an empty ID means the editor path is reported as not runnable. **Ken fills
-  it once**, with `sanity projects create "Thrio CMS test"` or sanity.io/manage, and commits the ID (it
-  is not a secret — a token would be, and none goes in that file).
-
 **Also**
 
 - `kit-lint` no longer warns about a chained command on a `"name": "a && b"` JSON script line — a chain
   inside a package script is the kit's own rule, not a breach of it.
 - `serveStatic()` takes a `port`, and reports a port already in use instead of hanging.
-- `/start-implement` reads ~7971 of its 8000-token budget, and the second round above had to pay for
-  itself: `stack.md`'s two script tables became a line pointing at `package.json` (the scripts are
-  installed there, so the table was a copy), and the phase D defaults live in `cms-intake` rather than
-  being repeated in the command. There is no room left — a further rule belongs in a file the command
-  does not name (`code-conventions.md`, `seo.md`, `mcp.md`, `docs/RULES.md`) or something has to come
-  out.
-- Four new guard tests: intake's step 4 has a default for each of the six and no numbered question, the
-  literal "fix these now?" question is gone from `/test`, phase H names `docs/client-message.md` and
-  says never to send it, and `tools/thrio.json` parses with no token in it.
+- `/start-implement` reads ~7.9k of its 8k budget. There is little room left: a further rule belongs in
+  a file the command does not name (`code-conventions.md`, `seo.md`, `mcp.md`, `docs/RULES.md`) or
+  something existing has to come out.
 
 **Upgrading a project:** `node scripts/cms.mjs sync <project>`. `templates/PLAN.md` and
 `templates/STATE.md` both changed — the new PLAN gains **New section archetypes** and a `reuse`/`new`
 column in the Sitemap, the new STATE gains **Explained HIGH** — so both land in `.kit-updates/` for you
 to merge by hand; your own files are not touched. `KIT_SCRIPTS` changed, so `sync` also rewrites
-`studio:validate`, `studio:typegen` and adds `serve:out`. `tools/thrio.json` is a new kit file, so it
-syncs in too — fill its test-project ID once, in the kit, not in a project. 75 tests.
+`studio:validate`, `studio:typegen` and adds `serve:out`. 70 tests.
 
 ## 1.1.0 — 2026-12-03
 
