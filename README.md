@@ -1,11 +1,13 @@
 # claude-cms
 
-**Version 1.4.0.** Turns a client's approved landing page into a complete website with a CMS, **in that
-same repo**, with three commands.
+**Version 1.5.0.** Builds a client a complete website with a CMS, with three or four commands. Two
+flows, one kit: continue an **approved landing page** in that same repo, or start **from scratch** and
+decide the design first.
 
-Stack is locked: **Next.js** (static export) + **Tailwind v4** + **Sanity** (standalone Studio) +
-**Cloudflare** (Workers static assets). The landing page already decided the design — a CMS run never
-redesigns, it adds content management and the rest of the pages.
+Stack is locked in both: **Next.js** (static export) + **Tailwind v4** + **Sanity** (standalone Studio)
++ **Cloudflare** (Workers static assets). What differs is where the design comes from — the landing
+page the client already approved, or a `DESIGN.md` you approve at `/start-site`. Either way the tokens
+are locked before any page is built, and a run never redesigns them afterwards.
 
 This repo is the **source of truth**. The zip on Thrio OS → Drive is a release copy built from a tagged
 commit (`node scripts/release-zip.mjs`); if the two ever disagree, the repo is right.
@@ -13,6 +15,11 @@ commit (`node scripts/release-zip.mjs`); if the two ever disagree, the repo is r
 ---
 
 ## Where this sits
+
+Two flows, one kit. Which one you are in depends on whether a design already exists.
+
+**A · Continuing an approved landing page** — the design is decided, the CMS run adds content
+management and the rest of the pages.
 
 ```
 /new-project <TICKET>          → landing demo on Vercel at <slug>.thrio.co, repo Thrio/<slug>
@@ -27,7 +34,27 @@ commit (`node scripts/release-zip.mjs`); if the two ever disagree, the repo is r
 The demo keeps running on `main` while you build on `cms`, so the client can still look at what they
 approved.
 
-## Quick start
+**B · From scratch** — no landing page to continue from, so this flow decides the design first.
+
+```
+cms new-site <slug>            → a NEW private repo Thrio/<slug>, the new-site kit, nothing pushed
+       │
+       ▼
+/start-site <slug>             → facts from public sources → direction → DESIGN.md + the homepage,
+       │                         then it STOPS for your approval at 1440 / 768 / 390
+       │  you approve DESIGN.md — the tokens are now locked
+       ▼
+/start-implement <slug>        → branch cms: Sanity + every page, built from DESIGN.md
+/test                          → the proof gate (plus system-lint: does it obey the design system?)
+/publish                       → Cloudflare + the client's domain + the editor guide
+```
+
+There is **no Vercel demo** in flow B: your approval of `DESIGN.md` replaces the client's sign-off on a
+landing page, which is one deploy fewer to keep alive. `main` holds the scaffold, the site is built on
+`cms`, and `/test` and `/publish` are the same commands in both flows — one copy in the kit, inherited
+by the new one.
+
+## Quick start — continuing a landing page
 
 ```sh
 # once per machine
@@ -67,11 +94,41 @@ Then open **that project folder alone** in the Claude Desktop Code tab, start a 
 
 `/status` any time · `/fix <issue>` when something breaks.
 
+## Quick start — from scratch
+
+No landing page, no repo yet. One command makes all of it:
+
+```sh
+node ~/thrio/claude-cms/scripts/cms.mjs new-site <slug>              # → ~/thrio/cms/<slug>
+node ~/thrio/claude-cms/scripts/cms.mjs new-site <slug> <dir>        # or name the folder
+```
+
+It creates the **private** GitHub repo `Thrio/<slug>`, makes the folder, `git init`, installs the
+`new-site` kit plus the tools and the Chromium build, commits once on `main` and leaves you on `cms`.
+It **never pushes** — the remote stays empty until a person pushes it.
+
+It stops before creating anything if `gh` is not signed in, if `Thrio/<slug>` **already exists** (that
+is `new`'s job — use it to continue an existing repo), or if the target folder has files and is not a
+git repo. A separate verb rather than a flag on `new`, because the preconditions are opposites: `new`
+needs the repo to exist, `new-site` needs it not to.
+
+Then open **that project folder alone** in the Claude Desktop Code tab, start a new session, and type:
+
+```
+/start-site <slug>
+```
+
+`/start-site` gathers the client's facts from public sources, asks one round for only what it could not
+find, proposes one design direction, then writes `DESIGN.md`, the token file, 5–6 bands and the
+homepage — and **stops** for your approval at 1440 / 768 / 390. Approving it locks the tokens.
+
 ## The commands
 
 | Command | What happens | Stops for |
 |---|---|---|
+| `/start-site <slug>` *(from scratch)* | Phase 0: the client's facts from public sources, each with its source, then one question round for what is left · Phase 1: `DESIGN.md`, the token file, 5–6 bands, the homepage | **always** — it shows you 1440 / 768 / 390 and waits for your approval |
 | `/start-implement <slug>` | adopts the repo on `cms`, reads its bands, tokens and content, strips the countdown strip, writes `PLAN.md` **with the kit's defaults — no questions**, then builds Studio → schema → mock fixtures → wiring → the new pages, and leaves the client message in `docs/client-message.md` | the same failure twice · a security finding |
+| `/start-implement <slug>` *(from scratch)* | the same, reading `DESIGN.md` where the other flow read the landing page | also: no approved `DESIGN.md` |
 | `/test` | clean `npm ci`, verify, mock build, Sanity schema + typegen, check-site at 390/768/1440, axe, preship audit, SEO list, the editor path — then **fixes every finding that needs no client input** | nothing — it reports what it fixed and what is left |
 | `/publish` | Cloudflare preview → domain records for Ken → Sanity webhook → deploy hook → smoke test → Lighthouse → editor guide + handoff | the gate: a clean `/test`, the go-ahead, no `[[PENDING]]` |
 | `/status` | reads `PLAN.md` and `STATE.md` and prints the exact next command | — |
@@ -80,13 +137,14 @@ Then open **that project folder alone** in the Claude Desktop Code tab, start a 
 Everything is **fully automatic inside a command** — one approval (typing the command), not eight
 checkpoints. What makes that safe is the state file and the proof gate, not optimism.
 
-## The three files in a client repo
+## The binding files in a client repo
 
 | File | Holds | Who writes it |
 |---|---|---|
 | `PLAN.md` | client facts, sitemap, content model, Ops, Decisions | the agent, confirmed by you |
 | `STATE.md` | stage, approvals, page rows, test runs, run log | the agent after every phase |
 | `docs/editor-guide.md` | the five things the client's editor does | the agent at `/publish` |
+| `DESIGN.md` *(from scratch only)* | the locked design system: tokens, the nine type and colour roles, the section registry, the page recipes, new-token proposals | the agent at `/start-site`, **approved by you** |
 
 `/publish` reads `STATE.md` and refuses without a clean `/test` row for the current commit and a
 go-ahead row. That is deliberate: it is the one gate a hurried person cannot talk past.
@@ -101,6 +159,7 @@ Run from the client repo. Each prints a short summary ending with the next step.
 | `node tools/check-site.mjs --serve out --qa --pages /,/about` | screenshots + overflow, console/CSP errors, loops, off-centre, spacing, uneven gaps, overlaps, tap targets, leftover `[[PENDING]]` |
 | `node tools/a11y.mjs --serve out --pages /,/about` | axe (pinned, local) at 390 and 1440 — serious/critical is a BLOCKER |
 | `node tools/preship.mjs --audit` | security floor, secrets, `NEXT_PUBLIC_` leaks, stand-ins, headers, lockfile, dangerous scripts, advisories |
+| `node tools/system-lint.mjs` | **does it obey the design system?** — a hex, a literal `font-size` or a second easing outside the token file is a BLOCKER; spacing off the scale or a radius outside the family is a HIGH. `--json` for machines. A repo with no token file yet is skipped, not failed, so it is safe in both flows |
 | `node tools/preship.mjs --handoff <dir>` | checks the client's export before they get it |
 | `tools/thrio.json` | not a command: the Thrio **Sanity organisation id** every project is created in, and the shared **test project** ID every run's Studio UI check uses. Fill the test id once (the file says how) |
 | `npm run cms:state` (again) | also reads `PLAN.md` → Sitemap: a page with no archetype of its own, or an archetype past the reuse cap, holds the model stage |
@@ -122,10 +181,35 @@ merge by hand. Open a **new session** afterwards so the updated kit is loaded.
 Found a rule gap or a tool misfire? Fix it **here**, in the kit — never inside a client repo.
 `node tools/preship.mjs` and `npm run cms:state` both report kit files edited in a project.
 
+## Repo layout
+
+```
+CLAUDE.md                 the landing-page flow's entrypoint
+.claude/
+  commands/               /start-implement · /test · /publish · /status · /fix
+  rules/  skills/         shared rules and skills
+new-site/                 the FROM-SCRATCH flow — only what differs
+  CLAUDE.md               its own entrypoint (four binding files, tokens locked by approval)
+  .claude/commands/       /start-site · /start-implement (reads DESIGN.md)
+  .claude/rules/          design-system.md · multi-page.md · stack.md
+  docs/design-flow.md     the component-by-component design brief
+  templates/DESIGN.md     seeded into the client repo as DESIGN.md
+tools/                    shared, flow-agnostic: check-site · a11y · preship · system-lint · state
+scripts/                  cms.mjs (the CLI) · kit-lint.mjs · release-zip.mjs
+templates/                PLAN.md · STATE.md · env.example · editor-guide.md
+```
+
+`new-site/` is **not a fork.** It holds only the files that differ; everything else — `tools/`, the
+settings, and `/test`, `/publish`, `/status` and `/fix` — is inherited from the root, one copy in git,
+so a tool fix lands in both flows at once (`FLOWS` in `scripts/cms.mjs`, `KITS` in
+`scripts/kit-lint.mjs`). There are no symlinks: `walk()`, `kit-lint` and `preship` all skip a symlink
+on purpose, so a symlinked command would be invisible to `install`, `sync` and the lint — the new kit
+would ship without `/test` and nobody would find out until a run needed it.
+
 ## Changing the kit
 
 ```sh
-node scripts/kit-lint.mjs --strict --load   # commands resolve · budgets · hidden unicode · deny list
+node scripts/kit-lint.mjs --strict --load   # both kits: commands resolve · budgets · unicode · deny list
 node --test scripts/*.test.mjs tools/test/*.test.mjs
 ```
 
