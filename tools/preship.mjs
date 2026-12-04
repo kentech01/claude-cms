@@ -194,7 +194,12 @@ export function auditFindings(json) {
       const m = url.match(/(GHSA-[0-9a-z-]+)/i);
       if (m) ids.add(m[1].toUpperCase());
     }
-    out.push({ package: name, severity: v.severity, ids: [...ids] });
+    // `fixAvailable` is false, true, or the version npm would move to. Only a named version is a
+    // patch we can take with an exact-version override; `true` can mean a major bump, which is a
+    // person's decision (stack.md).
+    const fa = v.fixAvailable;
+    const fix = fa && typeof fa === "object" && fa.version ? String(fa.version) : null;
+    out.push({ package: name, severity: v.severity, ids: [...ids], fix });
   }
   return out;
 }
@@ -220,8 +225,13 @@ export function judgeAudit(json, root, now = new Date()) {
   const open = findings.filter((f) => !entries.some((e) => covers(e, f)));
   const accepted = findings.length - open.length;
   if (open.length) {
-    const names = open.slice(0, 4).map((f) => `${f.package} (${f.severity})`).join(", ");
-    F.push({ severity: "HIGH", check: "npm audit", detail: `${open.length} high/critical in runtime dependencies: ${names}${open.length > 4 ? " …" : ""} — update within the same major, or accept each in ${ADVISORY_FILE} with a reason and a review date` });
+    // Patch first, accept only what has no patch: name the version so the fix is one override away.
+    const patchable = open.filter((f) => f.fix);
+    const names = open.slice(0, 4).map((f) => `${f.package} (${f.severity}${f.fix ? ` → ${f.fix}`  : ", no patch"})`).join(", ");
+    const how = patchable.length
+      ? `patch ${patchable.length} with an exact-version overrides entry, then accept what is left in ${ADVISORY_FILE} with a reason and a review date`
+      : `no patch inside the major — accept each in ${ADVISORY_FILE} with a reason and a review date`;
+    F.push({ severity: "HIGH", check: "npm audit", detail: `${open.length} high/critical in runtime dependencies: ${names}${open.length > 4 ? " …" : ""} — ${how}` });
   }
   if (accepted) {
     const next = entries.map((e) => e.review_by).sort()[0];

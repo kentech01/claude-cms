@@ -88,8 +88,11 @@ config's client target), so seeding the test project needs no file edit and no `
 
 ## 6 · UI check — pointing the Studio at the test project
 
-The Studio UI needs a hosted dataset (Sanity has no offline Studio). Use the **free test project** for
-UI work — never a client's real one.
+The Studio UI needs a hosted dataset (Sanity has no offline Studio). There is **one shared Thrio test
+project for every client run** — never a client's real one, and never a new one per project. Its ID
+lives in the kit, in `tools/thrio.json` → `sanity_test_project.id`; read it from there, do not ask for
+it. Empty? A person fills it once (the file says how, and the `sanity` CLI or sanity.io/manage is the
+only way — never MCP `create_project`); until then say the editor path cannot run and leave it open.
 
 There is no `.env` route to it: settings deny reading `.env*`, and only a script may carry a
 `VAR=value` prefix. So **both targets are committed in `studio/sanity.config.ts`** and a script picks
@@ -101,7 +104,7 @@ never is.
 // studio/sanity.config.ts
 const TARGETS = {
   client: { projectId: "<client project id>", dataset: "production" },
-  test:   { projectId: "<shared Thrio test project id>", dataset: "production" },
+  test:   { projectId: "<tools/thrio.json sanity_test_project.id>", dataset: "production" },
 };
 const target = TARGETS[process.env.SANITY_STUDIO_TARGET === "test" ? "test" : "client"];
 ```

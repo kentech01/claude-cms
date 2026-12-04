@@ -64,8 +64,9 @@ the content model's block list.
 
 Status: `live` · `hidden` · `deferred`.
 
-These seven rows are the **default sitemap** — they stand unless the user says otherwise. Add or drop a
-page only when asked. Mark every section either `reuse` (an archetype from the band inventory above) or
+These seven rows are the **default sitemap**, written without asking (rule D2b). They stand unless the
+user says otherwise; a page is added or dropped only on a client brief in the repo, or a later message.
+Mark every section either `reuse` (an archetype from the band inventory above) or
 `new` (one from New section archetypes below). A page is **not** limited to rearranged landing bands:
 where it needs something the landing page has no band for, propose a new archetype instead of bending
 one that does not fit.
@@ -82,8 +83,9 @@ one that does not fit.
 
 ## New section archetypes
 
-Sections this site needs that the landing page has no band for. **Approved in the single intake
-message, with the sitemap** — phase G builds nothing that is not in this table.
+Sections this site needs that the landing page has no band for. **Taken as part of the intake
+defaults, with the sitemap** — nothing here is a question, and phase G builds nothing that is not in
+this table.
 
 Each one is built **only from the locked tokens and the existing UI primitives** (no new colour, type
 step, spacing value, radius, easing, font or icon set; the shared reveal wrapper), and each becomes
@@ -146,7 +148,10 @@ need (OpenNext), waivers, anything the client accepted as-is.
 
 | Date | Decision | Why | Who |
 |---|---|---|---|
-| | | | |
+| | sitemap: the seven default pages | intake default, not asked (D2b) | kit |
+| | collection: none · age gate: none · org: Thrio | intake defaults, not asked (D2b) | kit |
+| | copy: built from the approved landing copy | intake default — new copy is not waited for | kit |
+| | intro of `<route>` reuses "<the landing sentence>" | the client's own approved words; to confirm | kit |
 
 ## Publish gate
 

@@ -42,8 +42,9 @@ Image fields: `hotspot: true`, and `alt` **required** (`seo.md` and axe both dep
 
 ## Confirm before coding
 
-No schema file is written before the content model is confirmed in `/start-implement` phase D. A model
-changed after content exists means a migration — expensive, and the client loses work.
+No schema file is written before phase D has settled the model — its **defaults count as settled**, so
+nothing waits for an answer. A model changed *after content exists* means a migration: expensive, and
+the client loses work. Before that, a correction is cheap.
 
 ## Reading it
 
@@ -57,9 +58,8 @@ changed after content exists means a migration — expensive, and the client los
 
 `CONTENT_SOURCE=mock` makes `src/sanity/` read typed fixtures from `src/sanity/mock/*.json` instead of
 the API. The fixtures have **the same shape as the GROQ results** and are seeded from the landing page's
-approved copy. This is what makes `/test` work on any machine, offline, with no client account.
-
-Keep them in step: a GROQ change means a fixture change, in the same commit. `/test` builds both ways.
+approved copy — that is what makes `/test` work on any machine, offline, with no client account. Keep
+them in step: a GROQ change means a fixture change, in the same commit. `/test` builds both ways.
 
 The Studio **UI** always needs a hosted dataset (Sanity has no offline Studio). For UI work use the
 **free test project**, never a client's real one.
@@ -69,8 +69,7 @@ The Studio **UI** always needs a hosted dataset (Sanity has no offline Studio). 
 A Sanity webhook calls a Cloudflare **Workers Builds deploy hook**
 (`POST https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/<ID>`). The URL is a secret and
 lives only in the webhook settings. Tell the client the rebuild time in minutes — editors need to know
-their change is not instant. `/api/revalidate` exists only on the OpenNext path and would verify the
-signature with `parseBody` from `next-sanity/webhook`.
+their change is not instant.
 
 ## Access and seed
 
@@ -82,5 +81,5 @@ signature with `parseBody` from `next-sanity/webhook`.
 ## Done when
 
 Every block has a preview · the site builds with `build:mock` **and** against the test project ·
-typegen is clean · an editor can create a page, reorder its sections, publish, and see it live after the
+typegen is clean · an editor can create a page, reorder sections, publish and see it live after the
 rebuild · `docs/editor-guide.md` is delivered.
