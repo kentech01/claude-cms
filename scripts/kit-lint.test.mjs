@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { lint, render, tokens, HIDDEN_UNICODE, skillNames, ALWAYS_ON_LINES, COMMAND_TOKENS, KIT } from "./kit-lint.mjs";
+import { lint, render, tokens, HIDDEN_UNICODE, hardcodedSrc, skillNames, SANITY_ORG, SANITY_ORG_FILES, ALWAYS_ON_LINES, COMMAND_TOKENS, KIT } from "./kit-lint.mjs";
 
 test("this kit passes its own lint", () => {
   const r = lint();
@@ -16,8 +16,9 @@ test("every command stays inside the reading budget", () => {
   for (const [c, v] of Object.entries(load)) assert.ok(v.total <= COMMAND_TOKENS, `/${c} needs ${v.total} tokens at once`);
 });
 
-test("the kit ships the six skills the commands rely on", () => {
-  assert.deepEqual(skillNames().sort(), ["cms-intake", "cms-pages", "cms-test", "editor-handoff", "publish-cloudflare", "sanity-studio"]);
+test("the kit ships the seven skills the commands rely on", () => {
+  assert.deepEqual(skillNames().sort(),
+    ["cms-intake", "cms-new-pages", "cms-pages", "cms-test", "editor-handoff", "publish-cloudflare", "sanity-studio"]);
 });
 
 test("the hidden-unicode detector catches what it is for and nothing else", () => {
@@ -78,13 +79,51 @@ test("the client message is a committed file, never sent", () => {
   assert.match(h, /docs\/client-message\.md/, "phase H names the file");
   assert.match(h, /never send it/i, "and says a person sends it");
 });
-
 test("the shared Thrio test project lives in the kit, with no token", () => {
   const t = JSON.parse(kitFile("tools/thrio.json"));
   assert.equal(t.sanity_org, "Thrio");
+  assert.equal(t.sanity_org_id, SANITY_ORG, "and the organisation id every project is created in (B7b)");
   assert.equal(typeof t.sanity_test_project.id, "string", "an id field exists to fill");
   assert.equal(t.sanity_test_project.dataset, "production");
   assert.ok(t.how_to_fill && /never through the sanity mcp/i.test(t.how_to_fill), "and says how to fill it safely");
   // A token in this file would be committed to every client repo by `cms sync`.
   assert.doesNotMatch(JSON.stringify(t), /\bsk[A-Za-z0-9]{20,}/, "no token value");
+});
+
+test("hardcodedSrc flags an instruction that writes into src/, and spares an explanation", () => {
+  // What it is for: an instruction that would build a second code root in a root-layout repo.
+  assert.deepEqual(hardcodedSrc("Create `src/sanity/queries.ts` with one GROQ module."),
+    [{ line: 1, hit: "`src/sanity/queries.ts`" }]);
+
+  // Spared: the paragraph explains the two layouts, even when the phrase wraps to another line.
+  assert.deepEqual(hardcodedSrc("- **Either layout, never a move.** The router sits at `src/app/`\n  or at `app/` in the repo root."), []);
+  assert.deepEqual(hardcodedSrc("A kit path means `src/sanity/queries.ts` or\nthe same under this repo's code root."), []);
+  assert.deepEqual(hardcodedSrc("Write it as `<code>/sanity/queries.ts` — never `src/sanity/queries.ts`."), []);
+
+  // Spared: a literal file that really is at src/worker.ts whichever layout the repo uses.
+  assert.deepEqual(hardcodedSrc('- with a form: `main = "src/worker.ts"` and the /api route'), []);
+
+  // A blank line ends the paragraph, so a far-away explanation does not excuse it.
+  const far = "Either layout is fine.\n\nNow create `src/app/page.tsx`.";
+  assert.deepEqual(hardcodedSrc(far), [{ line: 3, hit: "`src/app/page.tsx`" }]);
+
+  assert.deepEqual(hardcodedSrc("no paths here at all"), []);
+  assert.deepEqual(hardcodedSrc("an unbackticked src/thing is prose, not an instruction"), []);
+});
+
+test("no kit instruction hardcodes the code root (rule A7)", () => {
+  const fails = lint().findings.filter((f) => f.check === "hardcoded src/ path");
+  assert.deepEqual(fails, [], fails.map((f) => f.detail).join("\n"));
+});
+
+test("the Sanity organisation id is recorded in every file a run reads for it (B7b)", () => {
+  assert.match(SANITY_ORG, /^[a-z0-9]+$/, "an organisation id, not a URL or a name");
+  assert.ok(SANITY_ORG_FILES.includes("templates/env.example"), "the kit records it where the project is set up");
+  assert.ok(SANITY_ORG_FILES.includes("tools/thrio.json"), "and beside the shared test project (B15)");
+  for (const rel of SANITY_ORG_FILES) {
+    assert.ok(fs.readFileSync(path.join(KIT, rel), "utf8").includes(SANITY_ORG), `${rel} records ${SANITY_ORG}`);
+  }
+  // And the ban it depends on is still stated: create_project returns both tokens.
+  assert.match(kitFile(".claude/rules/mcp.md"), /[Nn]ever create a Sanity project through/, "B7a is still in mcp.md");
+  assert.deepEqual(lint().findings.filter((f) => f.check === "sanity organisation"), []);
 });

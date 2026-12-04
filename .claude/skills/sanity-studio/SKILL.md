@@ -29,6 +29,30 @@ site's `app/`** — it would ship an editor to every visitor and need indexing r
 - Create the real cloud project **only after** the model is confirmed. Everything up to that point works
   in mock mode.
 
+### Creating the project — inside the Thrio organisation, by a person
+
+Every client project lives in organisation **`okvwvvxjr`**
+(<https://www.sanity.io/organizations/okvwvvxjr>), recorded in the kit at `tools/thrio.json` →
+`sanity_org_id` and in `.env.example` as `SANITY_ORGANIZATION_ID`. A project created outside it is invisible to the team that has to maintain
+it, and moving one afterwards is a support request.
+
+```
+sanity organizations list          # confirms the id before creating anything
+sanity init --organization okvwvvxjr
+```
+
+The **operator runs both**, signed in as themselves (B7) — the agent never types a credential and never
+creates the account. The web page is the other allowed way: sanity.io/manage → New project, with the
+same organisation selected.
+
+**Never the Sanity MCP `create_project`** (B7a, `mcp.md` § 2a): it returns a read **and** a write token
+in its reply, so both are written into the session transcript the moment it is called, and it takes no
+organisation. The rest of the Sanity MCP server stays useful once the project exists.
+
+Then record the project **ID**, the dataset and the organisation id in `PLAN.md` → Ops. None of the
+three is a secret — the site already ships the project id as `NEXT_PUBLIC_SANITY_PROJECT_ID`. A
+**token** never goes in `PLAN.md`, the repo, `.mcp.json` or chat.
+
 ## 2 · Schema types
 
 One file per type in `studio/schemaTypes/`, exported from an index.
@@ -68,10 +92,11 @@ One plain command each:
 
 ## 4 · Mock fixtures — the site must build with no cloud project
 
-`src/sanity/mock/*.json`, one file per query, **same shape as the GROQ result**, seeded from the landing
-page's approved copy (`src/content/*.ts`) and its existing images.
+`<code>/sanity/mock/*.json`, one file per query, **same shape as the GROQ result**, seeded from the
+landing page's approved copy (its own copy module — `content/` or `lib/`, whichever this repo uses) and
+its existing images.
 
-`CONTENT_SOURCE=mock` makes `src/sanity/` read these instead of calling the API, so
+`CONTENT_SOURCE=mock` makes `<code>/sanity/` read these instead of calling the API, so
 `npm run build:mock` renders every page on any machine, offline, with no client account. This is what
 `/test` runs on.
 
@@ -93,6 +118,10 @@ project for every client run** — never a client's real one, and never a new on
 lives in the kit, in `tools/thrio.json` → `sanity_test_project.id`; read it from there, do not ask for
 it. Empty? A person fills it once (the file says how, and the `sanity` CLI or sanity.io/manage is the
 only way — never MCP `create_project`); until then say the editor path cannot run and leave it open.
+
+The shared test project is created the same way and in the **same organisation** —
+`sanity init --organization okvwvvxjr`, once for the team, never per client — so the editor path in
+`/test` runs against a project that is inside the org like every client's.
 
 There is no `.env` route to it: settings deny reading `.env*`, and only a script may carry a
 `VAR=value` prefix. So **both targets are committed in `studio/sanity.config.ts`** and a script picks

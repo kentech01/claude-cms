@@ -1,5 +1,137 @@
 # Changelog
 
+## 1.4.0 — 2026-12-04
+
+Three more things from the Villa Bora run, on top of 1.3.0: the CMS belongs in the repo that already
+serves the landing page, a new page needs its own sections as well as its own words, and a client's
+Sanity project belongs in one organisation. Written against 1.3.0 — where it met a rule 1.3.0 had just
+added, the two were reconciled rather than one overwriting the other.
+
+**The CMS goes in the existing landing repo (rule A8)**
+
+Every client already has the repo with the live landing page. `cms new <slug> <dir>` pointed at that
+clone is now **the documented path**, and the README leads with it; cloning `Thrio/<slug>` into
+`~/thrio/cms/<slug>` is what happens only when the repo is not on the machine yet.
+
+- **Adopt mode consults GitHub not at all.** The folder is already here and its remote is whatever the
+  clone says, so `gh --version`, `gh auth status` and `gh repo view Thrio/<slug>` are skipped. They were
+  the reason a repo whose GitHub name is not the slug could not be adopted — and they reached the
+  network for nothing. The remote is read with `git remote get-url origin`, and **the slug may differ
+  from the repo name**: the slug names the project, the remote names the repo, and `new` prints both
+  when they differ (`remoteRepo()` parses `git@`, `https://` and `ssh://` forms).
+- **A dirty working tree stops the run before anything is touched.** The command ends in `git add -A`
+  and one commit, so an uncommitted edit left in the landing repo would have been swept into the kit's
+  own commit, on the branch the client's site is built from. It now refuses, names the first files and
+  says to commit or stash. Nothing is installed, seeded, switched or committed first.
+- The clone path keeps its `gh` prechecks, and `new` still never pushes.
+
+**Rule A7 is now enforced, not just stated**
+
+1.2.0 decided to accept both repo layouts rather than move files in phase A. But the skills still
+*said* `src/sanity/queries.ts`, and in a repo with `app/` at the root that instruction builds a
+**second code root** — two routers, and the build takes the wrong one.
+
+- Kit paths that mean the code root are now written **`<code>/`**, defined once in
+  `code-conventions.md` and named in `CLAUDE.md`: `src/` only in a repo that already has `src/app/`,
+  nothing at all in a repo with `app/` at the root. Every skill, command and rule was rewritten to it.
+- `kit-lint` fails on a hardcoded `src/` path in any `.claude/**.md` or `CLAUDE.md` instruction
+  (`hardcodedSrc()`, tested). A paragraph that explains both layouts is spared, as is a real literal —
+  `src/worker.ts` is where wrangler's `main` points whichever layout the repo uses.
+- `codeRoots()` now includes a stray `src/` in a root-layout repo, so the `[[PENDING]]` sweep at the
+  publish gate sees the form Worker. It did not, which is how a stand-in could have shipped inside it.
+
+**Pushing the `cms` branch: proposed, not changed**
+
+The default is unchanged — **the agent never pushes** (E7). `templates/PLAN.md` gains a **Proposed rule
+changes** table whose first row is the case for making the `cms` branch pushable *by a person*: A3 says
+to move between machines through GitHub, which needs the branch to exist there, and a `cms` branch that
+lives on one laptop is a day's work with no backup. It is recorded as **not approved**.
+
+**Every page gets its own sections (rules D2, D2c)**
+
+1.2.0 made a new archetype *allowed*. It was still optional, so pages kept coming out as the landing
+page's bands reordered — which is the one thing a client notices.
+
+- **D2: every page carries at least one archetype that is new to it.** A page built only from landing
+  archetypes is not acceptable. Reuse still does most of the work.
+- **D2c: reuse is capped at 3 pages besides the landing** per archetype. Phase D fills a new
+  `PLAN.md` → **Archetype use** table — each archetype with the pages that use it and how many are not
+  the landing — so the count is visible in the plan. `tools/state.mjs` gains `archetypeUse()`, which
+  reads the same count off the Sitemap's `reuse`/`new` marks and **holds the model stage** on a breach
+  or on a page with nothing of its own. A `new` archetype is never capped: it was designed for the page
+  it is on. A section with **no mark** is a `cms:state` **WARN**, never a stage message — a plan written
+  before these marks existed (Villa Bora's has twelve) would otherwise be dragged back to the model
+  stage by a `sync`, hiding the real stage.
+
+**Page copy, split by slot (rules C9c, C13 — reconciled with 1.3.0's C9a)**
+
+1.3.0 had just ruled that a new page's intro copy is lifted from the approved landing copy word for
+word (C9a), because those words are approved and reusing one invents nothing. This version wanted the
+opposite for headings. Both are right about different slots, so the new rule file
+`.claude/rules/page-copy.md` splits them and says so:
+
+- **C9c — headings, subheadings and section descriptions are written new**, for that page's job (About
+  the company's story, Services each service, Contact how to reach them), in the landing page's
+  language and voice, inside the same copy budgets and Sanity validation. Never lifted: a page wearing
+  the landing page's headings is the copy half of wearing its sections.
+- **C9a stands unchanged** for an intro or lead: an approved landing sentence, word for word, never
+  paraphrased, logged in Decisions.
+- **C13 — a company fact comes from the landing copy or the single intake message and nowhere else.**
+  Never an invented price, discount, guarantee, certification, award, rating, team name, client name,
+  year founded, headcount or years of experience. Missing → `[[PENDING: what is needed]]` plus a row in
+  `PLAN.md` → Content checklist. A plausible invention is worse than a visible gap: it reads right, so
+  it is approved without anyone checking, and then it is live in the client's name.
+- The two pull in opposite directions on purpose, and a slot is governed by one of them, never both.
+- The landing page itself is never redesigned **or rewritten** (D1).
+
+**`cms-pages` is two skills now**
+
+`/start-implement` was reading ~7.9k of its 8k budget before any of this, and its own rule said what to
+do: something had to come out.
+
+- **`cms-pages`** keeps phase F — wiring the existing bands to Sanity. **`cms-new-pages`** is phase G —
+  building the new pages, with D2, D2c, C9a, C9c and C13. They were already "Part 1" and "Part 2" of
+  one file, run in different phases, and the budget counts only the largest skill a command names, which
+  is exactly why they should not be one file. Seven skills now.
+- `/start-implement` no longer reads `content-model.md` always: it is a phase E/F rule, and
+  `sanity-studio`, `cms-pages` and `cms-new-pages` each name it themselves. Phases B and D stopped
+  repeating `cms-intake` word for word.
+- Result: **~7.4k of 8k** with all of the above in.
+
+**The Sanity organisation has an id (rule B7b)**
+
+1.3.0 made "the **Thrio** organisation" an intake default and put the shared test project in
+`tools/thrio.json` (B15). It never said *which* organisation, so nothing stopped a project being
+created outside it. It is **`okvwvvxjr`** (<https://www.sanity.io/organizations/okvwvvxjr>).
+
+- Recorded as `sanity_org_id` in `tools/thrio.json`, as `SANITY_ORGANIZATION_ID` in
+  `templates/env.example` — not a secret, not read by the site — plus `sanity-studio` § 1,
+  `mcp.md` § 2a, `security.md` and `PLAN.md` → Ops. **`kit-lint` fails if any of them loses it.**
+- Creation is `sanity init --organization okvwvvxjr`, or sanity.io/manage → New project, **run by the
+  operator** signed in as themselves (B7). `sanity organizations list` confirms the id first.
+- **Never the Sanity MCP `create_project`** (B7a, unchanged): it returns a read *and* a write token in
+  its reply, so both are in the session transcript the moment it runs — and it takes no organisation at
+  all, which is a second reason.
+- The shared test project is created the same way in the same organisation, so the editor path in
+  `/test` runs against a project inside the org like every client's. `cms-test` now names what is
+  missing when it is not set up: the test project id in `tools/thrio.json`, or the project itself.
+
+**Also**
+
+- Two files still called it "the free test project" after 1.3.0's B15 made it one shared Thrio project:
+  `content-model.md` and `SECURITY.md` now name it and point at `tools/thrio.json`.
+- With intake no longer asking anything (D2b), "the single intake message" was a thing that no longer
+  happens. C13's second source is what the user actually supplied: a client brief in the repo, or their
+  own message. Nothing arrives by asking — a fact is either already there or it is `[[PENDING]]`.
+
+**Upgrading a project:** `node scripts/cms.mjs sync <project>`. `templates/PLAN.md` changed — new
+**Archetype use** and **Proposed rule changes** sections, a Sanity organisation row in Ops, a Content
+checklist row for ungiven facts — and `templates/env.example` changed, so both land in `.kit-updates/`
+for you to merge by hand; your own files are not touched. `.claude/skills/cms-pages/` shrank and
+`.claude/skills/cms-new-pages/` is new, both delivered by `sync`. 90 tests. Checked against two real
+repos: a landing repo with `app/`, `components/` and `lib/` at the root plus a `src/worker.ts`, and
+Villa Bora's own `PLAN.md`.
+
 ## 1.3.0 — 2026-12-04
 
 Same Villa Bora run, second round of feedback: the kit asked nine questions whose answer was always the

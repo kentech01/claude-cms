@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // claude-cms kit CLI — run from the kit repo.
-//   node scripts/cms.mjs new <slug> [dir]       start a client: clone Thrio/<slug> into
-//                                               ~/thrio/cms/<slug>, branch cms, kit + tools, commit
+//   node scripts/cms.mjs new <slug> <dir>       start a client IN THE EXISTING LANDING CLONE at
+//                                               <dir>: pull, branch cms, kit + tools, one commit
+//   node scripts/cms.mjs new <slug>              same, but clone Thrio/<slug> into ~/thrio/cms/<slug>
+//                                               first — only when the repo is not on this machine yet
 //   node scripts/cms.mjs install <client-repo>  install the kit into a client repo (once)
 //   node scripts/cms.mjs sync <client-repo>     refresh kit files; local edits are kept
 //   node scripts/cms.mjs check <client-repo>    version, local edits, missing files
 //
 // `new` is the whole per-client setup in one command; install/sync/check are its pieces.
+// The documented path is `new <slug> <dir>` against the repo that already holds the live landing page:
+// every client has one, and the CMS work belongs in it — never in a second repo.
 // Nothing here ever pushes: a person decides what goes public.
 //
 // Managed files are owned by the kit and refreshed by sync.
@@ -257,6 +261,17 @@ export const projectDir = (slug, home = os.homedir()) => path.join(home, "thrio"
 /** A repo name, not an option or a path — the slug reaches `gh` and `git` as an argument. */
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
 
+/**
+ * `owner/name` from a git remote URL — `git@github.com:Owner/Name.git`, `https://github.com/Owner/Name`
+ * and `ssh://git@host/Owner/Name.git` all give `Owner/Name`. null when it is not that shape.
+ * The slug and the GitHub repo name are allowed to differ: the slug names the project, the remote
+ * names the repo, and in an existing clone the remote is the truth.
+ */
+export function remoteRepo(url) {
+  const m = String(url || "").trim().split("\n")[0].match(/[:/]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
 /** One command, one call. Never through a shell; stderr is kept for the error message. */
 function runCommand(file, args, cwd) {
   try {
@@ -268,15 +283,24 @@ function runCommand(file, args, cwd) {
 }
 
 /**
- * Start a client in one command: clone (or pull) `Thrio/<slug>`, switch to `cms`, install the kit
- * through install(), install the tools, commit. It never pushes and never touches `main`'s content —
- * the Vercel demo keeps serving from `main` until /publish.
+ * Start a client in one command, **in the repo that already serves the landing page**: pull, switch to
+ * `cms`, install (or sync) the kit through install(), install the tools, commit. It never pushes and
+ * never touches `main`'s content — the live landing page keeps serving from `main` until /publish.
+ *
+ * Two modes, decided by what is on disk:
+ *
+ * - **adopt** (`new <slug> <dir>`, the documented path) — `<dir>` is already a git clone. GitHub is not
+ *   consulted at all: the folder is here, the remote is whatever the clone says, and the slug is only
+ *   the project's name. A `gh repo view Thrio/<slug>` precheck would fail a repo whose GitHub name is
+ *   not the slug — and reach the network — for nothing.
+ * - **clone** (`new <slug>`) — nothing on disk yet, so `Thrio/<slug>` is cloned first. Here the gh
+ *   prechecks stay: without them the command fails halfway through.
+ *
  * `run` is injectable so a test never reaches gh, git, npm or the network.
  */
 export function newProject(slug, { dir, kit = KIT, run = runCommand, home = os.homedir() } = {}) {
-  if (!slug) throw new Error("usage: node scripts/cms.mjs new <slug> [target-dir]");
+  if (!slug) throw new Error("usage: node scripts/cms.mjs new <slug> <dir> — <dir> is the existing landing clone");
   if (!SLUG.test(slug)) throw new Error(`"${slug}" is not a repo name — letters, digits, ".", "_" and "-" only`);
-  const repo = `${ORG}/${slug}`;
   const target = path.resolve(dir || projectDir(slug, home));
   if (inside(kit, target)) throw new Error("a client project lives outside the kit, never inside it");
 
@@ -288,28 +312,48 @@ export function newProject(slug, { dir, kit = KIT, run = runCommand, home = os.h
     return r.out;
   };
 
-  // Fail here, not halfway through: no gh, no login, no repo.
-  if (!run("gh", ["--version"]).ok) throw new Error("gh is not installed — install the GitHub CLI, then: gh auth login");
-  if (!run("gh", ["auth", "status"]).ok) throw new Error("gh is not authenticated — run: gh auth login (you sign in yourself; never paste a token here)");
-  if (!run("gh", ["repo", "view", repo, "--json", "name"]).ok) throw new Error(`${repo} does not exist, or your gh account cannot see it — check the slug, or that /new-project created the repo`);
-
-  // 1 · the folder: clone it, or pull what is already there
-  const cloned = !fs.existsSync(path.join(target, ".git"));
+  // 1 · the folder — adopt the clone that is here, or clone the repo when it is not
+  const adopted = fs.existsSync(path.join(target, ".git"));
+  let repo = `${ORG}/${slug}`, remote = null, slugMatchesRemote = true;
   let pull = null;
-  if (cloned) {
-    const here = fs.existsSync(target) ? fs.readdirSync(target).filter((e) => e !== ".DS_Store") : [];
-    if (here.length) throw new Error(`${target} is not empty and is not a git repo — move it aside, or name another folder: node scripts/cms.mjs new ${slug} <dir>`);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    must("gh repo clone", "gh", ["repo", "clone", repo, target], undefined, "check the network and that you can read the repo");
-  } else {
+
+  if (adopted) {
+    remote = (run("git", ["remote", "get-url", "origin"], target).out || "").trim().split("\n")[0] || null;
+    const name = remoteRepo(remote);
+    if (name) {
+      repo = name;
+      slugMatchesRemote = name.split("/").pop().toLowerCase() === slug.toLowerCase();
+    }
+
+    // A dirty tree stops the run before anything is touched. Step 5 is `git add -A` and one commit, so
+    // whatever is sitting in the landing repo uncommitted — a half-finished edit, a local experiment —
+    // would be swept into the kit's own commit on a branch the client's site is built from.
+    const st = run("git", ["status", "--porcelain"], target);
+    if (!st.ok) throw new Error(`git status failed in ${target} — look at the folder by hand\n  ${(st.out || "").split("\n")[0]}`);
+    const dirty = (st.out || "").trim();
+    if (dirty) {
+      const shown = dirty.split("\n").slice(0, 3).map((l) => `  ${l}`).join("\n");
+      throw new Error(`${target} has uncommitted changes — commit or stash them, then run this again:\n${shown}${dirty.split("\n").length > 3 ? "\n  …" : ""}\nthis command ends with "git add -A" and one commit, so anything left in the tree would go into it`);
+    }
+
     // A pull that cannot fast-forward is not a reason to stop: the folder is here and the rest still
     // applies. It is reported so a person can look.
     const r = run("git", ["pull", "--ff-only"], target);
     pull = { ok: r.ok, note: r.ok ? "" : (r.out || "").split("\n")[0] };
     steps.push({ label: "git pull --ff-only", ok: r.ok });
+  } else {
+    // Fail here, not halfway through: no gh, no login, no repo.
+    if (!run("gh", ["--version"]).ok) throw new Error("gh is not installed — install the GitHub CLI, then: gh auth login");
+    if (!run("gh", ["auth", "status"]).ok) throw new Error("gh is not authenticated — run: gh auth login (you sign in yourself; never paste a token here)");
+    if (!run("gh", ["repo", "view", repo, "--json", "name"]).ok) throw new Error(`${repo} does not exist, or your gh account cannot see it — point this at the existing landing clone instead: node scripts/cms.mjs new ${slug} <dir>`);
+
+    const here = fs.existsSync(target) ? fs.readdirSync(target).filter((e) => e !== ".DS_Store") : [];
+    if (here.length) throw new Error(`${target} is not empty and is not a git repo — move it aside, or name another folder: node scripts/cms.mjs new ${slug} <dir>`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    must("gh repo clone", "gh", ["repo", "clone", repo, target], undefined, "check the network and that you can read the repo");
   }
 
-  // 2 · branch cms — `main` keeps serving the approved demo
+  // 2 · branch cms — `main` keeps serving the approved landing page
   const hasCms = run("git", ["rev-parse", "--verify", "--quiet", "refs/heads/cms"], target).ok;
   must(hasCms ? "git switch cms" : "git switch -c cms", "git",
     hasCms ? ["switch", "cms"] : ["switch", "-c", "cms"], target,
@@ -332,7 +376,7 @@ export function newProject(slug, { dir, kit = KIT, run = runCommand, home = os.h
   const nothing = run("git", ["diff", "--cached", "--quiet"], target).ok;   // exits 1 when something is staged
   if (!nothing) must("git commit", "git", ["commit", "-m", message], target, "set user.name and user.email for git");
 
-  return { slug, repo, target, version, branch: "cms", cloned, pull, kit: already ? "synced" : "installed", kitResult, committed: !nothing, message, steps };
+  return { slug, repo, remote, slugMatchesRemote, target, version, branch: "cms", adopted, cloned: !adopted, pull, kit: already ? "synced" : "installed", kitResult, committed: !nothing, message, steps };
 }
 
 // ---------- CLI ----------
@@ -344,7 +388,8 @@ if (invokedDirectly) {
   try {
     if (cmd === "new") {
       const r = newProject(args[0] || "", { dir: args[1] });
-      console.log(`${r.cloned ? "cloned" : "pulled"} ${r.repo} \u00b7 branch ${r.branch} \u00b7 kit ${r.kit} (claude-cms ${r.version}) \u00b7 tools installed`);
+      console.log(`${r.adopted ? "adopted" : "cloned"} ${r.repo} \u00b7 branch ${r.branch} \u00b7 kit ${r.kit} (claude-cms ${r.version}) \u00b7 tools installed`);
+      if (!r.slugMatchesRemote) console.log(`  slug "${r.slug}" is not the repo name (${r.repo}) \u2014 that is fine: the slug names the project, the remote names the repo`);
       if (r.pull && !r.pull.ok) console.log(`  could not pull: ${r.pull.note} \u2014 look at the folder before you build`);
       if (r.kitResult?.seeded?.length) console.log(`  seeded: ${r.kitResult.seeded.join(", ")}`);
       if (r.kitResult?.conflicts?.length) console.log(`  kept local edit(s): ${r.kitResult.conflicts.join(", ")}`);
@@ -375,7 +420,7 @@ if (invokedDirectly) {
       for (const f of r.missing) console.log(`  missing: ${f}`);
       process.exitCode = flag("strict") && (r.localEdits.length || r.missing.length || r.outdated.length) ? 1 : 0;
     } else {
-      console.log("usage: cms new <slug> [dir] | install <dir> [--no-scripts] | sync <dir> [--force] | check <dir> [--strict]");
+      console.log("usage: cms new <slug> <dir> | install <dir> [--no-scripts] | sync <dir> [--force] | check <dir> [--strict]");
       process.exitCode = cmd ? 1 : 0;
     }
   } catch (e) { console.error(`cms: ${e.message}`); process.exitCode = 1; }

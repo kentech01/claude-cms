@@ -6,7 +6,9 @@
 //
 // Checks: every command and skill named anywhere resolves · the always-on file stays small ·
 // each command's reading stays inside the budget · no hidden Unicode instructions in kit files ·
-// skill frontmatter is complete · the deny list keeps the rules that cannot be lost.
+// skill frontmatter is complete · the deny list keeps the rules that cannot be lost ·
+// no instruction hardcodes `src/` where it means the repo's code root (rule A7) ·
+// the Sanity organisation id is still recorded where a run will find it (rule B7b).
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -40,6 +42,49 @@ function kitFiles(rel = "", out = []) {
 // overrides and the Unicode tag block. Built from code points so this source stays plain ASCII.
 const HIDDEN_RANGES = [[0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2064], [0x2066, 0x2069], [0xfeff, 0xfeff], [0xe0000, 0xe007f]];
 export const HIDDEN_UNICODE = new RegExp(`[${HIDDEN_RANGES.map(([a, b]) => `\\u{${a.toString(16)}}-\\u{${b.toString(16)}}`).join("")}]`, "u");
+
+/**
+ * Real fixed paths that happen to start with `src/` and are *not* code-root paths. The form Worker
+ * lives at `src/worker.ts` in the landing repos whichever layout they use, because wrangler's `main`
+ * names a literal file.
+ */
+export const LAYOUT_LITERAL = ["src/worker.ts"];
+
+/**
+ * The one Sanity organisation every client project is created in (rule B7b), and the files a run reads
+ * to find it. If it is not in all of them, a project can be created outside the organisation — which
+ * nobody notices until the team cannot see the client's dataset.
+ */
+export const SANITY_ORG = "okvwvvxjr";
+export const SANITY_ORG_FILES = ["templates/env.example", "tools/thrio.json", ".claude/skills/sanity-studio/SKILL.md", ".claude/rules/mcp.md", ".claude/rules/security.md"];
+
+/**
+ * A line may say `src/` when it is explaining the two layouts rather than telling the agent where to
+ * write. These are the phrases that mark it as an explanation.
+ */
+export const LAYOUT_EXPLAINED = /<code>\/|code root|either layout|both layouts|both repo layouts/i;
+
+/**
+ * Every backticked path in `text` that hardcodes `src/` where it means the repo's code root.
+ * The unit is the paragraph, not the line: prose wraps, so "either layout" can sit one line above the
+ * path it explains. A paragraph that explains both layouts, and a literal path from LAYOUT_LITERAL,
+ * are both fine.
+ */
+export function hardcodedSrc(text) {
+  const lines = String(text).split("\n");
+  const out = [];
+  for (const [i, line] of lines.entries()) {
+    const hits = [...line.matchAll(/`[^`]*?src\/[^`]*`/g)].map((m) => m[0]);
+    if (!hits.length) continue;
+    if (hits.every((h) => LAYOUT_LITERAL.some((lit) => h.includes(lit)))) continue;
+    let a = i, b = i;
+    while (a > 0 && lines[a - 1].trim()) a--;
+    while (b < lines.length - 1 && lines[b + 1].trim()) b++;
+    if (LAYOUT_EXPLAINED.test(lines.slice(a, b + 1).join(" "))) continue;
+    out.push({ line: i + 1, hit: hits[0] });
+  }
+  return out;
+}
 
 /** Skill names the kit actually ships. */
 export function skillNames(root = KIT) {
@@ -124,7 +169,26 @@ export function lint() {
     }
   } catch { add("FAIL", "deny list", ".claude/settings.json is missing or has no permissions.deny"); }
 
-  // 8 · shell discipline in the docs: a chained command teaches the wrong habit
+  // 8 · layout-neutral paths (rule A7, mandatory since 1.3.0)
+  //
+  // The landing repos keep `app/`, `components/` and `lib/` at the root. An instruction that says
+  // "create src/sanity/queries.ts" makes the agent build a second code root beside the real one — two
+  // routers in one repo — so a kit path that means the code root is written `<code>/`.
+  for (const rel of files.filter((f) => /^\.claude\/.*\.md$/.test(f) || f === "CLAUDE.md")) {
+    for (const { line, hit } of hardcodedSrc(read(rel))) {
+      add("FAIL", "hardcoded src/ path", `${rel}:${line} — write it as \`<code>/…\` (the repo's code root), or explain both layouts in the same paragraph: ${hit}`);
+    }
+  }
+
+  // 9 · the Sanity organisation id is recorded (rule B7b)
+  for (const rel of SANITY_ORG_FILES) {
+    if (!exists(rel)) { add("FAIL", "sanity organisation", `${rel} is missing — it records the organisation id`); continue; }
+    if (!read(rel).includes(SANITY_ORG)) {
+      add("FAIL", "sanity organisation", `${rel} no longer records organisation ${SANITY_ORG} — a client project could be created outside it (B7b)`);
+    }
+  }
+
+  // 10 · shell discipline in the docs: a chained command teaches the wrong habit
   for (const rel of files.filter((f) => /^\.claude\/(commands|skills)\/.*\.md$/.test(f))) {
     for (const [i, line] of read(rel).split("\n").entries()) {
       if (!/&&|\|\||\$\(/.test(line)) continue;
