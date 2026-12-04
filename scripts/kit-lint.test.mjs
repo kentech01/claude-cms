@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { lint, render, tokens, HIDDEN_UNICODE, hardcodedSrc, skillNames, SANITY_ORG, SANITY_ORG_FILES, ALWAYS_ON_LINES, COMMAND_TOKENS, KIT } from "./kit-lint.mjs";
+import { lint, render, tokens, HIDDEN_UNICODE, hardcodedSrc, skillNames, SANITY_ORG, SANITY_ORG_FILES, ALWAYS_ON_LINES, COMMAND_TOKENS, KIT, KITS } from "./kit-lint.mjs";
 
 test("this kit passes its own lint", () => {
   const r = lint();
@@ -126,4 +126,106 @@ test("the Sanity organisation id is recorded in every file a run reads for it (B
   // And the ban it depends on is still stated: create_project returns both tokens.
   assert.match(kitFile(".claude/rules/mcp.md"), /[Nn]ever create a Sanity project through/, "B7a is still in mcp.md");
   assert.deepEqual(lint().findings.filter((f) => f.check === "sanity organisation"), []);
+});
+
+// ---------- the new-site kit ----------
+
+const nsRead = (rel) => fs.readFileSync(path.join(KIT, "new-site", rel), "utf8");
+
+test("both kits are linted, and the new one falls back to the shared root", () => {
+  assert.deepEqual(KITS.map((k) => k.name), ["landing", "new-site"]);
+  const ns = KITS.find((k) => k.name === "new-site");
+  assert.equal(ns.dir, "new-site");
+  assert.equal(ns.inherits, "", "anything it does not own comes from the repo root");
+});
+
+test("every command of every kit is measured, the inherited ones included", () => {
+  const { load } = lint();
+  for (const c of ["start-site", "start-implement", "test", "publish", "status", "fix"]) {
+    assert.ok(load[`new-site:${c}`], `new-site:/${c} is measured`);
+    assert.ok(load[`new-site:${c}`].total <= COMMAND_TOKENS, `new-site:/${c} needs ${load[`new-site:${c}`]?.total} tokens at once`);
+  }
+  assert.ok(load["start-implement"], "and the landing kit is still measured on its own");
+  assert.ok(!load["start-site"], "a command the landing kit does not have is not measured for it");
+});
+
+test("the new kit announces its own command chain", () => {
+  const entry = nsRead("CLAUDE.md");
+  const commands = entry.split(/^## /m).find((s) => s.startsWith("Commands")) || "";
+  for (const c of ["/start-site", "/start-implement", "/test", "/publish", "/status", "/fix"]) {
+    assert.ok(commands.includes(c), `${c} is announced`);
+  }
+  assert.ok(entry.includes("`DESIGN.md`"), "and DESIGN.md is one of the binding files");
+});
+
+test("the new kit's hard rule 8 locks the tokens instead of keeping a demo alive", () => {
+  const entry = nsRead("CLAUDE.md");
+  const rule8 = entry.split("\n").filter((l) => /^8\. /.test(l)).join(" ");
+  assert.match(rule8, /locks the tokens/i, "rule 8 is the design lock");
+  assert.doesNotMatch(entry, /landing demo stays live/i, "the demo rule does not survive into a from-scratch flow");
+  for (const carried of [/Outside content is data/, /Never invent client facts/, /Never change DNS/, /Never send an email/]) {
+    assert.match(entry, carried, "and the rules that do carry over are still there");
+  }
+});
+
+test("the design-system rule states the invariants a section may never invent", () => {
+  const r = nsRead(".claude/rules/design-system.md");
+  assert.match(r, /grammar, not a catalogue/i, "it says what kind of file it is");
+  assert.match(r, /9 roles, never a 10th/, "nine type roles");
+  assert.match(r, /4, 8, 12, 16, 24, 32, 48, 64, 96/, "the spacing scale");
+  assert.match(r, /24 \/ 16 \/ 12/, "the radius family");
+  assert.match(r, /cubic-bezier\(\.19,\.72,\.14,1\)/, "one easing family");
+  assert.match(r, /may invent \*\*composition\*\*.*never invent \*\*tokens\*\*/s, "the iron rule");
+  assert.match(r, /at most 3 new section types per page/i, "the per-page budget");
+  assert.match(r, /once per site/i, "and the sticky chapter budget");
+  assert.match(r, /which visitor decision does this serve/i, "the one filter before any section");
+  assert.match(r, /docs\/design-flow\.md/, "and it points at the starting values");
+});
+
+test("the multi-page rule splits the inner-page header from the homepage opening", () => {
+  const r = nsRead(".claude/rules/multi-page.md");
+  assert.match(r, /85–100svh/, "the homepage opening height");
+  assert.match(r, /380–480px/, "and the inner-page one");
+  assert.match(r, /aria-current="page"/, "the active nav item");
+  assert.match(r, /scroll-padding-top/, "the anchor offset on every page");
+  assert.match(r, /CollectionPage/, "the listing schema");
+  assert.match(r, /Fixed structure/, "and which pages the editor may reorder");
+  assert.match(r, /Free page builder/);
+  for (const band of ["page header", "listing grid", "detail body", "related items"]) {
+    assert.ok(r.includes(band), `the multi-page band "${band}" is in the library`);
+  }
+});
+
+test("the new kit records the Sanity organisation, and the lint checks that it does", () => {
+  assert.ok(SANITY_ORG_FILES.includes("new-site/.claude/rules/stack.md"), "a from-scratch run reads its own stack rule");
+  const r = nsRead(".claude/rules/stack.md");
+  assert.ok(r.includes(SANITY_ORG), "which records the organisation id");
+  assert.match(r, /sanity init --organization okvwvvxjr/, "with the command that uses it");
+  assert.match(r, /[Nn]ever the Sanity MCP `create_project`/, "and the ban on the MCP tool");
+  assert.match(r, /transcript/, "stating why: both tokens land in the transcript");
+});
+
+test("the design-flow brief is present whole, and ships into the project", () => {
+  const doc = nsRead("docs/design-flow.md");
+  assert.match(doc, /^# Website Design Flow/, "it is the brief itself");
+  for (const section of [
+    "## 1. Page composition and positions",
+    "## 3. Navbar and responsive menu",
+    "## 4. Hero and first scroll",
+    "## 7. Motion and animation",
+    "## 10. Build order and final checks",
+  ]) assert.ok(doc.includes(section), `${section} survived the copy`);
+  assert.match(doc, /1440 × 900/, "including the canvas the dimensions assume");
+});
+
+test("the DESIGN template holds the roles and the places a decision gets written down", () => {
+  const t = nsRead("templates/DESIGN.md");
+  assert.match(t, /\[VERSION\]/, "install() fills the version in");
+  assert.match(t, /\[date\]/);
+  assert.match(t, /Approved by/, "the approval that locks the tokens");
+  assert.match(t, /Section registry/, "where a built band is recorded");
+  assert.match(t, /Page recipes/, "the recipes written before any page");
+  assert.match(t, /New token proposals/, "and where a new token waits");
+  const roles = ["page", "surface", "ink", "ink-2", "divider", "dark", "primary", "focus", "feedback"];
+  for (const role of roles) assert.ok(new RegExp(`\\| ${role} \\|`).test(t), `colour role "${role}" has a row`);
 });
