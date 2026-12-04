@@ -174,9 +174,34 @@ const AUDIT = {
     "something-moderate": { severity: "moderate", via: [{ url: "https://github.com/advisories/GHSA-9999-9999-9999" }] },
   },
 };
+// The same shape, but npm offers a patch for one of the two.
+const AUDIT_PATCHABLE = {
+  metadata: { vulnerabilities: { high: 2, critical: 0 } },
+  vulnerabilities: {
+    "get-it": { severity: "high", fixAvailable: { name: "get-it", version: "8.6.6", isSemVerMajor: false }, via: [{ url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc" }] },
+    // `true` means "npm can fix it", possibly by a major bump — not a version we may take ourselves.
+    "lodash.template": { severity: "high", fixAvailable: true, via: [{ url: "https://github.com/advisories/GHSA-dddd-eeee-ffff" }] },
+  },
+};
 const future = "2027-06-01";
 const past = "2020-01-01";
 const accept = (root, entries) => write(root, "security-advisories.json", JSON.stringify({ accepted: entries }));
+
+test("a high with a patch says patch it; one without says accept it", () => {
+  const root = cleanRepo();
+  const named = auditFindings(AUDIT_PATCHABLE);
+  assert.equal(named.find((f) => f.package === "get-it").fix, "8.6.6", "an exact version is a patch we can take");
+  assert.equal(named.find((f) => f.package === "lodash.template").fix, null, "fixAvailable: true may be a major bump — a person's call");
+  assert.equal(auditFindings(AUDIT).every((f) => f.fix === null), true, "no fixAvailable at all means no patch");
+
+  const patchable = judgeAudit(AUDIT_PATCHABLE, root).find((f) => f.check === "npm audit").detail;
+  assert.match(patchable, /get-it \(high → 8\.6\.6\)/, "the version to override is in the finding");
+  assert.match(patchable, /patch 1 with an exact-version overrides entry/);
+
+  const nothingToPatch = judgeAudit(AUDIT, root).find((f) => f.check === "npm audit").detail;
+  assert.match(nothingToPatch, /no patch inside the major — accept each/);
+  assert.doesNotMatch(nothingToPatch, /overrides/, "do not suggest an override that does not exist");
+});
 
 test("an unfixable advisory can be accepted, with a reason and a review date", () => {
   const root = cleanRepo();

@@ -1,8 +1,9 @@
 # STATE.md — stage, approvals, test runs, run log
 
 Committed. Written by the agent after every phase and page; `node tools/state.mjs` reads it, and
-`/publish` refuses to run without the rows below. Approvals are the user's own words only ("ok",
-"approved") — never assumed.
+`/publish` refuses to run without the rows below. A **publish go-ahead** is the user's own words only
+("ok", "approved") — never assumed. Intake is different: its defaults need no approval, so that row
+reads `defaults (not asked)` unless the user actually said something (rule D2b).
 
 ## Stage
 
@@ -16,7 +17,7 @@ Committed. Written by the agent after every phase and page; `node tools/state.mj
 
 | What | Approved by | Date | Note |
 |---|---|---|---|
-| intake (plan + content model) | | | |
+| intake (plan + content model) | defaults (not asked) | | sitemap 7 · collection none · age gate none · org Thrio · copy as it exists |
 | publish go-ahead (coordinator) | | | |
 
 ## Pages

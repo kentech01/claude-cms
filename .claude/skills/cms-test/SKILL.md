@@ -77,6 +77,10 @@ Security floor age and `next` / React versions · secrets or anything that looks
 `dangerouslyAllowSVG` · package scripts that deploy, push or delete · `npm audit` high and critical in
 runtime dependencies · kit files edited in the client repo.
 
+An audit high is **patched, not discussed**: `fixAvailable` → an exact-version `overrides` entry,
+`npm install`, `npm run verify`; only what has no patch inside the major is accepted in
+`security-advisories.json` with the kit's default approver and a 90-day review date (`stack.md`).
+
 ## SEO
 
 Home + each key route + one collection item:
@@ -123,6 +127,13 @@ is not a CMS.
 
 **BLOCKER** = cannot publish. **HIGH** = fix, or write down why not, before publish. **WARN** = note it.
 
+**Fix everything that needs no client input — do not ask first.** Spacing, a11y, metadata, headers, a
+keyboard rail, an accessible name, a missing header line, an advisory with a patch: fix it, re-run the
+step that found it, and report the run as it ended. Three rounds at most, then list what is left with
+what you tried. A finding only reaches `Needs you:` when it needs a **client fact or file** — which is
+a `[[PENDING]]` line, not a question — or when the only fix would change the approved design or the
+locked plan. Asking permission to fix a finding is not worth a round trip — the answer is always yes.
+
 ## What makes a run `clean`
 
 A run is `clean` when **BLOCKER is 0 and every HIGH is either fixed or explained** — and an explained
@@ -147,6 +158,6 @@ Clean run → write `clean`, the date and the commit SHA into `STATE.md` → Tes
 **Blockers:** <each: route@width · check · detail>
 **High:** <each>
 **Open:** <[[PENDING]] count · empty ImageSlots · editor path if not run>
-**Needs you:** 1. Fix every Blocker and High now? [ok]
+**Needs you:** nothing | <only a client fact, or a fix that would change the approved design>
 **Next:** /fix <first blocker>  —  or /publish when clean.
 ```

@@ -6,6 +6,13 @@ Nothing reaches `/publish` without this. Read: skill `cms-test`. Gate:
 Run every step, in order, one plain command per call. Do not stop at the first failure — collect
 everything, then report once. Record the result in `STATE.md` → Test runs (`/publish` reads it).
 
+**Then fix, without asking.** Every BLOCKER and HIGH that needs no client input is yours to fix in this
+run — spacing, a11y, metadata, headers, a rail, a label, an advisory with a patch. Fix, re-run the step
+that found it, and report the run as it ended, not as it started. Do not ask "fix these now?"; the
+answer is always yes. Only two things go to `Needs you:`: a finding that needs a **client fact or file**
+(and that is a `[[PENDING]]`, not a question), and a finding whose fix would change the approved design
+or the locked plan. Cap it at **3 fix rounds**; what is left over is listed with what you tried.
+
 | # | Command | Must be |
 |---|---|---|
 | 1 | `npm ci` | clean install from the committed lockfile — a mismatch is a BLOCKER |
@@ -39,7 +46,7 @@ waits for a URL that was never going to open for them.
 **Blockers:** <each: route@width · check · detail>
 **High:** <each>
 **Open:** <[[PENDING]] count · empty ImageSlots · editor path if not run>
-**Needs you:** 1. Fix every Blocker and High now? [ok]
+**Needs you:** nothing | <only a client fact, or a fix that would change the approved design>
 **Next:** /fix <first blocker>  —  or /publish when this run is clean.
 ```
 
