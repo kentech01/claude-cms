@@ -37,6 +37,8 @@
       "Bash(node tools/check-site.mjs:*)",
       "Bash(node tools/a11y.mjs:*)",
       "Bash(node tools/preship.mjs:*)",
+      "Bash(node tools/system-lint.mjs)",
+      "Bash(node tools/system-lint.mjs:*)",
       "Bash(ls:*)",
       "Bash(head:*)",
       "Bash(tail:*)",

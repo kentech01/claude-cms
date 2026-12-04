@@ -4,6 +4,8 @@
 //                                               <dir>: pull, branch cms, kit + tools, one commit
 //   node scripts/cms.mjs new <slug>              same, but clone Thrio/<slug> into ~/thrio/cms/<slug>
 //                                               first — only when the repo is not on this machine yet
+//   node scripts/cms.mjs new-site <slug> [dir]  start a client FROM SCRATCH: create Thrio/<slug>,
+//                                               git init, the new-site kit + tools, one commit
 //   node scripts/cms.mjs install <client-repo>  install the kit into a client repo (once)
 //   node scripts/cms.mjs sync <client-repo>     refresh kit files; local edits are kept
 //   node scripts/cms.mjs check <client-repo>    version, local edits, missing files
@@ -38,6 +40,78 @@ const SEEDED = {
   "templates/env.example": ".env.example",
   "templates/editor-guide.md": "docs/editor-guide.md",
 };
+
+/**
+ * A **flow** is one way of running the kit. Each one has its own entrypoint, commands, rules and
+ * templates, layered over the shared, flow-agnostic files every flow needs — `tools/`, the settings,
+ * and the four commands that never differ between them (`/test`, `/publish`, `/status`, `/fix`).
+ *
+ * - `dir`    where the flow's own files live, relative to this repo. `""` is the repo root.
+ * - `extra`  managed files the flow adds beyond MANAGED_DIRS / MANAGED_FILES, as served paths.
+ * - `seeded` templates it adds to SEEDED, copied once and then the project's own.
+ */
+export const FLOWS = {
+  landing: { dir: "", extra: [], seeded: {} },
+  "new-site": { dir: "new-site", extra: ["docs/design-flow.md"], seeded: { "templates/DESIGN.md": "DESIGN.md" } },
+};
+
+export const DEFAULT_FLOW = "landing";
+
+const theFlow = (name) => {
+  const flow = FLOWS[name];
+  if (!flow) throw new Error(`unknown flow "${name}" — one of: ${Object.keys(FLOWS).join(", ")}`);
+  return flow;
+};
+
+/** The first of `roots` that actually holds `rel`, as an absolute path. null when none does. */
+function firstHolding(roots, rel) {
+  for (const root of roots) {
+    const full = path.join(root, rel);
+    if (fs.existsSync(full)) return full;
+  }
+  return null;
+}
+
+/**
+ * Every managed file of a flow as `{ rel, from }` — `rel` is where it lands in the client repo, `from`
+ * is the file in this repo it is copied from. A file the flow owns **wins** over the shared file with
+ * the same `rel`; everything it does not own is inherited. So `/test`, `/publish`, `/status` and
+ * `/fix` are one copy in git and still complete in both kits, and a fix to `tools/` lands in both at
+ * once.
+ *
+ * Symlinks are the obvious way to share those four commands, and they do not work here: `walk()`
+ * below, `kit-lint`'s `kitFiles()` and `preship`'s `sourceFiles()` all skip a symlink on purpose — a
+ * planted link is a way out of the repo. A symlinked command would be invisible to install, sync and
+ * the lint, so the new kit would ship without `/test` and nobody would find out until a run needed it.
+ */
+export function flowFiles(flow = DEFAULT_FLOW, kit = KIT) {
+  const { dir, extra } = theFlow(flow);
+  const own = dir ? path.join(kit, dir) : kit;
+  const byRel = new Map();
+  for (const rel of managedFiles(kit)) byRel.set(rel, path.join(kit, rel));
+  if (dir) for (const rel of managedFiles(own)) byRel.set(rel, path.join(own, rel));
+  for (const rel of extra) {
+    const from = firstHolding(dir ? [own, kit] : [kit], rel);
+    if (from) byRel.set(rel, from);
+  }
+  return [...byRel.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([rel, from]) => ({ rel, from }));
+}
+
+/**
+ * The flow's seeded templates as `{ key, from, to }`. `key` is the served source path and stays the
+ * lock's key whichever root the file came from, so a lock written by one kit version still reads in
+ * the next. A template the flow owns wins; the rest come from the shared `templates/`.
+ */
+export function flowSeeded(flow = DEFAULT_FLOW, kit = KIT) {
+  const { dir, seeded } = theFlow(flow);
+  const own = dir ? path.join(kit, dir) : kit;
+  const out = [];
+  for (const [key, to] of Object.entries({ ...SEEDED, ...seeded })) {
+    const from = firstHolding(dir ? [own, kit] : [kit], key);
+    if (from) out.push({ key, from, to });
+  }
+  return out;
+}
 
 /** Kit scripts a client repo needs so every agent call stays one plain command. */
 export const KIT_SCRIPTS = {
@@ -107,12 +181,15 @@ export function kitVersion(root = KIT) {
   return fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim() : "unknown";
 }
 
-function copy(rel, from, to, dest = rel) {
+/** Copy one absolute file into `to` at `dest`, creating the folders it needs. */
+function copyFrom(src, to, dest) {
   const dst = path.join(to, dest);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.copyFileSync(path.join(from, rel), dst);
+  fs.copyFileSync(src, dst);
   return dst;
 }
+
+const copy = (rel, from, to, dest = rel) => copyFrom(path.join(from, rel), to, dest);
 
 function readLock(dir) {
   const f = path.join(dir, LOCK);
@@ -149,22 +226,22 @@ export function mergeGitignore(dir, lines = GITIGNORE_LINES) {
   return { added: missing };
 }
 
-export function install(dir, { kit = KIT, scripts = true } = {}) {
+export function install(dir, { kit = KIT, scripts = true, flow = DEFAULT_FLOW } = {}) {
   const target = path.resolve(dir);
+  theFlow(flow);
   if (inside(kit, target)) throw new Error("install into a client repo outside the kit, never into the kit itself");
   if (!fs.existsSync(target)) throw new Error(`${target} does not exist — clone the client repo first`);
   if (fs.existsSync(path.join(target, LOCK))) throw new Error(`${target} already has ${LOCK} — use: node scripts/cms.mjs sync ${dir}`);
 
-  const managed = managedFiles(kit);
-  for (const rel of managed) copy(rel, kit, target);
+  const managed = flowFiles(flow, kit);
+  for (const { rel, from } of managed) copyFrom(from, target, rel);
 
   const seeded = {};
   const seededNew = [];
-  for (const [from, to] of Object.entries(SEEDED)) {
-    if (!fs.existsSync(path.join(kit, from))) continue;
-    seeded[from] = sha(path.join(kit, from));
+  for (const { key, from, to } of flowSeeded(flow, kit)) {
+    seeded[key] = sha(from);
     if (fs.existsSync(path.join(target, to))) continue;      // never overwrite the project's own file
-    const dst = copy(from, kit, target, to);
+    const dst = copyFrom(from, target, to);
     if (/\.md$/.test(to)) {
       const text = fs.readFileSync(dst, "utf8")
         .replaceAll("[VERSION]", kitVersion(kit))
@@ -177,45 +254,48 @@ export function install(dir, { kit = KIT, scripts = true } = {}) {
   const now = new Date().toISOString();
   writeLock(target, {
     kit: "claude-cms",
+    flow,
     version: kitVersion(kit),
     installed: now,
     synced: now,
-    files: Object.fromEntries(managed.map((rel) => [rel, sha(path.join(target, rel))])),
+    files: Object.fromEntries(managed.map(({ rel }) => [rel, sha(path.join(target, rel))])),
     seeded,
   });
 
   const s = scripts ? mergeScripts(target) : { added: [], kept: [] };
   const g = mergeGitignore(target);
-  return { target, managed: managed.length, seeded: seededNew, scripts: s, gitignore: g, version: kitVersion(kit) };
+  return { target, flow, managed: managed.length, seeded: seededNew, scripts: s, gitignore: g, version: kitVersion(kit) };
 }
 
-export function sync(dir, { kit = KIT, force = false } = {}) {
+export function sync(dir, { kit = KIT, force = false, flow } = {}) {
   const target = path.resolve(dir);
   const lock = readLock(target);
-  const kitFiles = managedFiles(kit);
-  const report = { from: lock.version, to: kitVersion(kit), updated: [], added: [], conflicts: [], removedInKit: [], templates: [] };
+  // The flow is the project's, not a choice made at sync time: a lock from before flows existed is the
+  // landing flow, because that is the only one that could have written it.
+  const theirFlow = flow || lock.flow || DEFAULT_FLOW;
+  const kitFiles = flowFiles(theirFlow, kit);
+  const served = new Set(kitFiles.map(({ rel }) => rel));
+  const report = { from: lock.version, to: kitVersion(kit), flow: theirFlow, updated: [], added: [], conflicts: [], removedInKit: [], templates: [] };
   const files = {};
 
-  for (const rel of kitFiles) {
+  for (const { rel, from } of kitFiles) {
     const dst = path.join(target, rel);
-    const kitHash = sha(path.join(kit, rel));
-    if (!fs.existsSync(dst)) { copy(rel, kit, target); report.added.push(rel); files[rel] = kitHash; continue; }
+    const kitHash = sha(from);
+    if (!fs.existsSync(dst)) { copyFrom(from, target, rel); report.added.push(rel); files[rel] = kitHash; continue; }
     const local = sha(dst);
     if (local === kitHash) { files[rel] = kitHash; continue; }
     const untouched = lock.files[rel] && local === lock.files[rel];
     if (!untouched && !force) { report.conflicts.push(rel); files[rel] = lock.files[rel] || local; continue; }
-    copy(rel, kit, target); report.updated.push(rel); files[rel] = kitHash;
+    copyFrom(from, target, rel); report.updated.push(rel); files[rel] = kitHash;
   }
-  for (const rel of Object.keys(lock.files || {})) if (!kitFiles.includes(rel)) report.removedInKit.push(rel);
+  for (const rel of Object.keys(lock.files || {})) if (!served.has(rel)) report.removedInKit.push(rel);
 
   // Seeded files belong to the project. A changed template lands in .kit-updates/ for a person to merge.
   const seeded = { ...(lock.seeded || {}) };
-  for (const [from, to] of Object.entries(SEEDED)) {
-    const src = path.join(kit, from);
-    if (!fs.existsSync(src)) continue;
+  for (const { key: from, from: src, to } of flowSeeded(theirFlow, kit)) {
     const kitHash = sha(src);
     const dst = path.join(target, to);
-    if (!fs.existsSync(dst)) { copy(from, kit, target, to); report.added.push(to); seeded[from] = kitHash; continue; }
+    if (!fs.existsSync(dst)) { copyFrom(src, target, to); report.added.push(to); seeded[from] = kitHash; continue; }
     if (seeded[from] === kitHash) { continue; }
     const upd = path.join(".kit-updates", `${to}.${report.to}.md`);
     fs.mkdirSync(path.dirname(path.join(target, upd)), { recursive: true });
@@ -232,21 +312,22 @@ export function sync(dir, { kit = KIT, force = false } = {}) {
     fs.writeFileSync(readme, head + report.templates.map((t) => `| \`${t.file}\` | \`${t.update}\` | ${t.change} (kit ${report.to}) |`).join("\n") + "\n");
   }
 
-  writeLock(target, { ...lock, version: kitVersion(kit), synced: new Date().toISOString(), files, seeded });
+  writeLock(target, { ...lock, flow: theirFlow, version: kitVersion(kit), synced: new Date().toISOString(), files, seeded });
   report.scripts = mergeScripts(target);
   return report;
 }
 
-export function check(dir, { kit = KIT } = {}) {
+export function check(dir, { kit = KIT, flow } = {}) {
   const target = path.resolve(dir);
   const lock = readLock(target);
-  const out = { projectVersion: lock.version, kitVersion: kitVersion(kit), outdated: [], localEdits: [], missing: [] };
-  for (const rel of managedFiles(kit)) {
+  const theirFlow = flow || lock.flow || DEFAULT_FLOW;
+  const out = { projectVersion: lock.version, kitVersion: kitVersion(kit), flow: theirFlow, outdated: [], localEdits: [], missing: [] };
+  for (const { rel, from } of flowFiles(theirFlow, kit)) {
     const dst = path.join(target, rel);
     if (!fs.existsSync(dst)) { out.missing.push(rel); continue; }
     const local = sha(dst);
     if (lock.files[rel] && local !== lock.files[rel]) out.localEdits.push(rel);
-    else if (local !== sha(path.join(kit, rel))) out.outdated.push(rel);
+    else if (local !== sha(from)) out.outdated.push(rel);
   }
   return out;
 }
@@ -379,6 +460,75 @@ export function newProject(slug, { dir, kit = KIT, run = runCommand, home = os.h
   return { slug, repo, remote, slugMatchesRemote, target, version, branch: "cms", adopted, cloned: !adopted, pull, kit: already ? "synced" : "installed", kitResult, committed: !nothing, message, steps };
 }
 
+/**
+ * Start a client **from scratch**, in a repo that does not exist yet: create `Thrio/<slug>` private on
+ * GitHub, make the folder, `git init`, install the **new-site** kit, install the tools and the Chromium
+ * build, make one commit on `main`, then branch `cms`. It **never pushes** — the GitHub repo stays
+ * empty until a person pushes it, and `main` holds only the scaffold.
+ *
+ * A separate verb, not a flag on `new`, because the preconditions are opposites: `new` adopts a repo
+ * that must already exist and refuses a dirty tree, `new-site` creates one that must **not** exist yet
+ * and refuses a folder that already has files. Two functions keep both sets of guards readable, and
+ * keep both of them lintable.
+ *
+ * Every guard runs before anything is created, local or remote: a half-made project with a real GitHub
+ * repo beside it is the one state nobody can clean up without asking what happened.
+ *
+ * `run` is injectable so a test never reaches gh, git, npm or the network.
+ */
+export function newSiteProject(slug, { dir, kit = KIT, run = runCommand, home = os.homedir() } = {}) {
+  if (!slug) throw new Error("usage: node scripts/cms.mjs new-site <slug> [dir] — the repo must not exist yet");
+  if (!SLUG.test(slug)) throw new Error(`"${slug}" is not a repo name — letters, digits, ".", "_" and "-" only`);
+  const target = path.resolve(dir || projectDir(slug, home));
+  if (inside(kit, target)) throw new Error("a client project lives outside the kit, never inside it");
+
+  const repo = `${ORG}/${slug}`;
+  const steps = [];
+  const must = (label, file, args, cwd, hint) => {
+    const r = run(file, args, cwd);
+    steps.push({ label, ok: r.ok });
+    if (!r.ok) throw new Error(`${label} failed — ${hint}\n  ${(r.out || "").split("\n").slice(0, 3).join("\n  ")}`);
+    return r.out;
+  };
+
+  // 0 · every precondition, before anything exists
+  if (!run("gh", ["--version"]).ok) throw new Error("gh is not installed — install the GitHub CLI, then: gh auth login");
+  if (!run("gh", ["auth", "status"]).ok) throw new Error("gh is not authenticated — run: gh auth login (you sign in yourself; never paste a token here)");
+  if (run("gh", ["repo", "view", repo, "--json", "name"]).ok) {
+    throw new Error(`${repo} already exists — this verb creates the repo. Continue an existing one with: node scripts/cms.mjs new ${slug} <dir>`);
+  }
+  if (fs.existsSync(path.join(target, ".git"))) {
+    throw new Error(`${target} is already a git repo — adopt it instead: node scripts/cms.mjs new ${slug} ${target}`);
+  }
+  const here = fs.existsSync(target) ? fs.readdirSync(target).filter((e) => e !== ".DS_Store") : [];
+  if (here.length) throw new Error(`${target} is not empty and is not a git repo — move it aside, or name another folder: node scripts/cms.mjs new-site ${slug} <dir>`);
+
+  // 1 · the GitHub repo. Private, empty, and not pushed to.
+  must("gh repo create", "gh", ["repo", "create", repo, "--private"], undefined, "check the network and that your gh account may create a repo in the organisation");
+
+  // 2 · the folder and the git repo, with `main` as the scaffold branch
+  fs.mkdirSync(target, { recursive: true });
+  must("git init", "git", ["init", "-b", "main"], target, "Node 22 and git 2.28 or newer are needed");
+  must("git remote add origin", "git", ["remote", "add", "origin", `https://github.com/${repo}.git`], target, "add the remote by hand with git remote add origin");
+
+  // 3 · the new-site kit, then the tools, once per folder
+  const kitResult = install(target, { kit, flow: "new-site" });
+  steps.push({ label: "cms install (new-site)", ok: true });
+  const tools = path.join(target, "tools");
+  must("npm ci --ignore-scripts", "npm", ["ci", "--ignore-scripts"], tools, "Node 22 and tools/package-lock.json are needed");
+  must("npx playwright install chromium", "npx", ["playwright", "install", "chromium"], tools, "run it by hand in tools/ — the browser download may be blocked here");
+
+  // 4 · one commit on main, then the branch the site is built on. Never a push.
+  const version = kitVersion(kit);
+  const message = `New site from claude-cms ${version}`;
+  must("git add -A", "git", ["add", "-A"], target, "check the folder by hand");
+  const nothing = run("git", ["diff", "--cached", "--quiet"], target).ok;   // exits 1 when something is staged
+  if (!nothing) must("git commit", "git", ["commit", "-m", message], target, "set user.name and user.email for git");
+  must("git switch -c cms", "git", ["switch", "-c", "cms"], target, "create it by hand with git switch -c cms");
+
+  return { slug, repo, remote: `https://github.com/${repo}.git`, target, version, branch: "cms", flow: "new-site", created: true, kit: "installed", kitResult, committed: !nothing, message, steps };
+}
+
 // ---------- CLI ----------
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (invokedDirectly) {
@@ -398,6 +548,14 @@ if (invokedDirectly) {
       console.log(r.committed ? `  committed "${r.message}" \u2014 nothing pushed` : "  nothing new to commit");
       console.log(`Folder: ${r.target}`);
       console.log(`Next: open that folder alone in Claude, start a new session, then: /start-implement ${r.slug}`);
+    } else if (cmd === "new-site") {
+      const r = newSiteProject(args[0] || "", { dir: args[1] });
+      console.log(`created ${r.repo} (private, not pushed) · branch ${r.branch} · kit ${r.kit} (claude-cms ${r.version}, new-site) · tools installed`);
+      if (r.kitResult?.seeded?.length) console.log(`  seeded: ${r.kitResult.seeded.join(", ")}`);
+      if (r.kitResult?.scripts?.note) console.log(`  ${r.kitResult.scripts.note}`);
+      console.log(r.committed ? `  committed "${r.message}" on main — nothing pushed` : "  nothing new to commit");
+      console.log(`Folder: ${r.target}`);
+      console.log(`Next: open that folder alone in Claude, start a new session, then: /start-site ${r.slug}`);
     } else if (cmd === "install") {
       const r = install(args[0] || "", { scripts: !flag("no-scripts") });
       console.log(`installed claude-cms ${r.version} into ${r.target} — ${r.managed} kit files, ${r.seeded.length} seeded (${r.seeded.join(", ") || "none"})`);
@@ -420,7 +578,7 @@ if (invokedDirectly) {
       for (const f of r.missing) console.log(`  missing: ${f}`);
       process.exitCode = flag("strict") && (r.localEdits.length || r.missing.length || r.outdated.length) ? 1 : 0;
     } else {
-      console.log("usage: cms new <slug> <dir> | install <dir> [--no-scripts] | sync <dir> [--force] | check <dir> [--strict]");
+      console.log("usage: cms new <slug> <dir> | new-site <slug> [dir] | install <dir> [--no-scripts] | sync <dir> [--force] | check <dir> [--strict]");
       process.exitCode = cmd ? 1 : 0;
     }
   } catch (e) { console.error(`cms: ${e.message}`); process.exitCode = 1; }

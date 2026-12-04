@@ -1,5 +1,126 @@
 # Changelog
 
+## 1.5.0 — 2026-12-04
+
+A **second kit**, for building a website from scratch. Until now every run continued an approved
+landing page, which is what decided the design; this flow has no landing page, so it decides the design
+itself, gets that approved, and then builds a multi-page site through the same CMS pipeline.
+
+Not a fork. `new-site/` holds only the files that differ — the entrypoint, two commands, three rules
+and one template. `tools/`, the settings and the four commands that never differ are inherited from the
+root, one copy in git, so a tool fix still lands in both kits at once.
+
+**The new kit — `new-site/`**
+
+- **`new-site/CLAUDE.md`** — the same shape as the existing entrypoint, with **four** binding files
+  instead of three: `DESIGN.md` joins `PLAN.md`, `STATE.md` and the editor guide. Hard rule 8 is
+  replaced: where the landing flow keeps the demo alive on `main`, this one says **design approval
+  locks the tokens** — after Phase 1 there is no re-theming and no new token without approval. Rules
+  1–7 carry over word for word.
+- **`/start-site <slug>`** — two phases, one stop. Phase 0 gathers the client's facts from public
+  sources (Google Business Profile, Facebook/Instagram, any old site), writes each into `PLAN.md`
+  **with its source**, and only then asks one round for what it could not find, every question with a
+  default. Anything still missing is `[[PENDING]]`, `PendingText` or an empty `ImageSlot` — never
+  lorem, never an invented fact. It proposes **one** direction (Clean / Warm / Bold) and makes it the
+  client's from three inputs: the logo, two reference sites for rhythm and density only, and the
+  client's photos. **No hex is locked until the logo lands.** Phase 1 writes `DESIGN.md`, the token
+  file, 5–6 bands and the homepage, then **stops** at 1440 / 768 / 390 and waits.
+- **No Vercel demo in this flow.** The `DESIGN.md` approval replaces the client's sign-off on a landing
+  page, so the build goes straight to `cms` — one deploy fewer to keep alive.
+- **`new-site/.claude/rules/design-system.md`** — what an approved landing page used to supply, as a
+  **grammar, not a catalogue**: the invariants (gutter, spacing scale, nine type roles, nine colour
+  roles, radius family, one easing, durations, floors), the free variables, a twelve-row form heuristic
+  that derives form from content, the section brief required before any code, and the iron rule — *a
+  new section may invent composition, never tokens.* Budget: at most 3 new section types per page, the
+  sticky chapter once per site, every built section registered in `DESIGN.md`.
+- **`new-site/.claude/rules/multi-page.md`** — the band library (including the four a one-page site
+  never needed: page header, listing grid, detail body, related items), pages as combinations of bands
+  written into `DESIGN.md` before any page is built, the split between the homepage opening
+  (`85–100svh`) and an inner-page header (`380–480px`), `aria-current="page"` separate from the in-page
+  section state, `scroll-padding-top` on **every** page, per-type schema.org, and which page types the
+  editor may reorder — free builder on the homepage and campaign pages only.
+- **`new-site/.claude/commands/start-implement.md`** — the landing flow's command with one
+  substitution: it reads `DESIGN.md` where that flow read the landing page. It refuses to start without
+  the approval row.
+- **`new-site/docs/design-flow.md`** — the component-by-component design brief the rules take their
+  starting values from, on a 1440 × 900 canvas. It is installed into the client repo, so the rules can
+  reference it by path.
+- **`new-site/templates/DESIGN.md`** — seeded as `DESIGN.md`: direction, the nine colour and nine type
+  roles, the invariants, the section registry, the page recipes, the new-token proposal table and
+  Decisions.
+
+**`tools/system-lint.mjs` — new, shared by both kits**
+
+A conformance check that answers *does this obey the design system?*, next to `check-site`, which
+answers *does it work?*
+
+| Finding | Severity |
+|---|---|
+| hex value outside the token file | BLOCKER |
+| literal `font-size` not bound to a type role | BLOCKER |
+| second easing function | BLOCKER |
+| spacing value off the scale | HIGH |
+| radius outside the family | HIGH |
+
+`preship`'s house style: a short summary ending with the next step, `--json` for machines, BLOCKER →
+exit 1 so it works as a gate, and the findings written to `.cms/checks/system-lint.json`. The **token
+file** — the stylesheet holding Tailwind's `@theme` — is the one place those values may be literals;
+everything else reaches them through a token. **A repo with no token file yet is skipped with a WARN
+and exit 0**, which is what makes the tool safe in the landing flow, where tokens arrive with the
+approved page. Anchors, ids, comments and anything inside `clamp()` / `min()` / `max()` / `calc()` are
+not findings. Tested in `tools/test/system-lint.test.mjs`.
+
+It is **step 8 of `/test`**, in the one shared `test.md` both kits use rather than a second copy — so a
+from-scratch run is gated on it and a landing-page run is not disturbed, because the skip makes the
+step a no-op wherever there is no token file. `.claude/settings.json` allows it by name, since a run
+that stops for approval in the middle of `/test` is a run nobody is there to finish. Steps 9 to 12
+shifted by one; `/test` already read `--pages <all routes>`, so nothing was needed for that half.
+
+**`scripts/cms.mjs` — flows, and a verb for the new one**
+
+- **`FLOWS`** makes a kit a layer rather than a copy. `flowFiles()` resolves what a project gets: the
+  flow's own files win, everything else is inherited from the root. `flowSeeded()` does the same for
+  templates, so the new flow adds `DESIGN.md` and still seeds `PLAN.md`, `STATE.md`, `.env.example` and
+  the editor guide.
+- **Symlinks were the obvious way to share the four unchanged commands, and they do not work.**
+  `walk()` in `cms.mjs`, `kitFiles()` in `kit-lint.mjs` and `sourceFiles()` in `preship.mjs` all skip a
+  symlink deliberately — a planted link is a way out of the repo. A symlinked
+  `new-site/.claude/commands/test.md` would have been invisible to `install`, `sync` and the lint, so
+  the new kit would have shipped **without `/test`** and nobody would have found out until a run needed
+  it. Copy-on-resolve instead: no symlink on disk, one copy in git.
+- **The lock records the flow**, so `sync` and `check` follow the project's own kit without being told.
+  A lock written before flows existed reads as the landing flow — the only one that could have written
+  it.
+- **`cms new-site <slug> [dir]`** — a client from scratch: create the private repo `Thrio/<slug>`, make
+  the folder, `git init -b main`, add the remote, install the new-site kit, install `tools/` and the
+  Chromium build, one commit on `main`, then `git switch -c cms`. **It never pushes.** Every
+  precondition runs before anything is created, local or remote — `gh` signed in, the repo **not**
+  already there, the folder empty and not a git repo — because a half-made project with a real GitHub
+  repo beside it is the one state nobody can clean up without asking what happened. A separate verb
+  rather than a flag on `new`: the preconditions are opposites, and two functions keep both sets of
+  guards readable and lintable.
+
+**`scripts/kit-lint.mjs` — both kits**
+
+`KITS` mirrors `FLOWS`, and the per-command checks run once per kit against that kit's own entrypoint:
+command resolution (own and inherited), rule and skill references, the always-on line budget, and the
+reading budget. The repo-wide checks — hidden Unicode, skill frontmatter, the deny list, hardcoded
+`src/` paths, chained commands in the docs — now cover `new-site/` too. `SANITY_ORG_FILES` gains
+`new-site/.claude/rules/stack.md`: a from-scratch run reads its own stack rule, so the organisation id
+has to be recorded there or a project could be created outside `okvwvvxjr` (B7b). `--load` labels each
+kit's commands, and all eleven stay inside the 8000-token budget.
+
+**Also**
+
+- `new-site/.claude/rules/stack.md` carries the organisation rule in full: projects are created under
+  `okvwvvxjr` through the CLI or sanity.io/manage **by a person**, never through the Sanity MCP
+  `create_project` — it returns a read **and** a write token in its reply, so both land in the session
+  transcript the moment it runs, and the site never needs a write token at all.
+- `templates/env.example` needed no change: `SANITY_ORGANIZATION_ID=okvwvvxjr` has been there since
+  1.4.0, with the same reason written beside it.
+- `README.md` leads with the two flows, documents the `new-site` quick start, and gains a repo-layout
+  section saying what `new-site/` holds and what it inherits.
+
 ## 1.4.0 — 2026-12-04
 
 Three more things from the Villa Bora run, on top of 1.3.0: the CMS belongs in the repo that already

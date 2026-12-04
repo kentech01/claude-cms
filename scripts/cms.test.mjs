@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { install, sync, check, newProject, projectDir, remoteRepo, mergeScripts, managedFiles, kitVersion, KIT, LOCK, KIT_SCRIPTS, STUDIO_SCRIPTS, ORG } from "./cms.mjs";
+import { install, sync, check, newProject, newSiteProject, projectDir, remoteRepo, mergeScripts, managedFiles, flowFiles, flowSeeded, kitVersion, KIT, LOCK, KIT_SCRIPTS, STUDIO_SCRIPTS, ORG, FLOWS, DEFAULT_FLOW } from "./cms.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `cms-${name}-`));
 
@@ -392,4 +392,212 @@ test("remoteRepo reads owner/name out of every remote shape, and null out of non
   assert.equal(remoteRepo("https://github.com/Thrio/villa-bora/"), "Thrio/villa-bora");
   assert.equal(remoteRepo(""), null);
   assert.equal(remoteRepo(null), null);
+});
+
+// ---------- flows: the new-site kit layered over the shared one ----------
+
+/** A throwaway kit that ships both flows, so a flow test never depends on the real repo's contents. */
+function fakeKitWithFlows() {
+  const dir = fakeKit();
+  const w = (rel, text) => {
+    fs.mkdirSync(path.join(dir, "new-site", path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, "new-site", rel), text);
+  };
+  w("CLAUDE.md", "# new site entrypoint\n");
+  w(".claude/commands/start-site.md", "# /start-site\n");
+  w(".claude/rules/design-system.md", "# design system\n");
+  w(".claude/rules/security.md", "# new-site security\n");       // overrides the shared one
+  w("docs/design-flow.md", "# design flow\n");
+  w("templates/DESIGN.md", "# DESIGN — kit [VERSION] on [date]\n");
+  return dir;
+}
+
+const relOf = (files) => files.map((f) => f.rel);
+const sourceOf = (files, rel) => files.find((f) => f.rel === rel)?.from;
+
+test("the real kit ships both flows, and the new one owns only what differs", () => {
+  assert.deepEqual(Object.keys(FLOWS).sort(), ["landing", "new-site"]);
+  assert.equal(DEFAULT_FLOW, "landing");
+
+  const ns = flowFiles("new-site");
+  const owned = ns.filter((f) => f.from.includes(`${path.sep}new-site${path.sep}`)).map((f) => f.rel);
+  assert.deepEqual(owned.sort(), [
+    ".claude/commands/start-implement.md",
+    ".claude/commands/start-site.md",
+    ".claude/rules/design-system.md",
+    ".claude/rules/multi-page.md",
+    ".claude/rules/stack.md",
+    "CLAUDE.md",
+    "docs/design-flow.md",
+  ], "the new kit owns its entrypoint, its two commands, its three rules and the design-flow doc");
+});
+
+test("the four unchanged commands are inherited, never a second copy on disk", () => {
+  const ns = flowFiles("new-site");
+  for (const c of ["test", "publish", "status", "fix"]) {
+    const rel = `.claude/commands/${c}.md`;
+    const from = sourceOf(ns, rel);
+    assert.ok(from, `/${c} reaches a new-site project`);
+    assert.ok(!from.includes(`${path.sep}new-site${path.sep}`), `/${c} comes from the shared root, so a fix lands in both kits at once`);
+    assert.ok(!fs.existsSync(path.join(KIT, "new-site", rel)), `/${c} is not duplicated under new-site/`);
+  }
+  // Symlinks would have been the other way to do this, and walk() skips them — so a symlinked command
+  // would be missing from the install entirely. Guard the reason, not just the result.
+  for (const c of ["test", "publish", "status", "fix"]) {
+    const link = path.join(KIT, "new-site", `.claude/commands/${c}.md`);
+    assert.ok(!fs.existsSync(link), `no symlink stands in for /${c}`);
+  }
+});
+
+test("a flow owns its own copy of a shared file when it ships one", () => {
+  const kit = fakeKitWithFlows();
+  const ns = flowFiles("new-site", kit);
+  assert.match(fs.readFileSync(sourceOf(ns, ".claude/rules/security.md"), "utf8"), /new-site security/);
+  const landing = flowFiles("landing", kit);
+  assert.match(fs.readFileSync(sourceOf(landing, ".claude/rules/security.md"), "utf8"), /^# security/);
+  assert.ok(!relOf(landing).includes("docs/design-flow.md"), "the landing flow does not carry the new kit's doc");
+  assert.ok(!relOf(landing).some((r) => r.includes("start-site")), "nor its command");
+});
+
+test("the new flow seeds DESIGN.md on top of the shared templates", () => {
+  const kit = fakeKitWithFlows();
+  assert.deepEqual(flowSeeded("landing", kit).map((s) => s.to), ["PLAN.md", "STATE.md", ".env.example", "docs/editor-guide.md"]);
+  assert.deepEqual(flowSeeded("new-site", kit).map((s) => s.to), ["PLAN.md", "STATE.md", ".env.example", "docs/editor-guide.md", "DESIGN.md"]);
+});
+
+test("install writes the flow into the lock and seeds its template with substitutions", () => {
+  const kit = fakeKitWithFlows(), repo = tmp("repo");
+  const r = install(repo, { kit, flow: "new-site" });
+
+  assert.equal(r.flow, "new-site");
+  const lock = JSON.parse(fs.readFileSync(path.join(repo, LOCK), "utf8"));
+  assert.equal(lock.flow, "new-site", "the lock remembers the flow so sync never has to be told");
+
+  assert.ok(fs.existsSync(path.join(repo, "DESIGN.md")), "DESIGN.md is seeded");
+  const design = fs.readFileSync(path.join(repo, "DESIGN.md"), "utf8");
+  assert.match(design, new RegExp(kitVersion(kit)), "[VERSION] is filled in");
+  assert.doesNotMatch(design, /\[date\]/, "and so is [date]");
+
+  assert.match(fs.readFileSync(path.join(repo, "CLAUDE.md"), "utf8"), /new site entrypoint/, "the new kit's entrypoint wins");
+  assert.ok(fs.existsSync(path.join(repo, ".claude/commands/start-site.md")), "its own command is installed");
+  assert.ok(fs.existsSync(path.join(repo, ".claude/commands/test.md")), "and the inherited one is too");
+  assert.ok(fs.existsSync(path.join(repo, "docs/design-flow.md")), "the rules can reach the design-flow doc in the project");
+  assert.ok(fs.existsSync(path.join(repo, "PLAN.md")), "the shared templates still seed");
+});
+
+test("a landing install carries neither the new kit's files nor its template", () => {
+  const kit = fakeKitWithFlows(), repo = tmp("repo");
+  install(repo, { kit });
+  assert.ok(!fs.existsSync(path.join(repo, "DESIGN.md")));
+  assert.ok(!fs.existsSync(path.join(repo, ".claude/commands/start-site.md")));
+  assert.ok(!fs.existsSync(path.join(repo, "docs/design-flow.md")));
+  assert.match(fs.readFileSync(path.join(repo, "CLAUDE.md"), "utf8"), /^# entrypoint/);
+});
+
+test("sync follows the project's own flow without being told", () => {
+  const kit = fakeKitWithFlows(), repo = tmp("repo");
+  install(repo, { kit, flow: "new-site" });
+
+  fs.writeFileSync(path.join(kit, "new-site/.claude/rules/design-system.md"), "# design system v2\n");
+  fs.writeFileSync(path.join(kit, "VERSION"), "1.1.0\n");
+  const r = sync(repo, { kit });
+
+  assert.equal(r.flow, "new-site");
+  assert.ok(r.updated.includes(".claude/rules/design-system.md"), "the new kit's rule is refreshed");
+  assert.deepEqual(r.removedInKit, [], "nothing of the new kit looks removed");
+  assert.match(fs.readFileSync(path.join(repo, ".claude/rules/design-system.md"), "utf8"), /v2/);
+});
+
+test("a lock written before flows existed syncs as the landing flow", () => {
+  const kit = fakeKitWithFlows(), repo = tmp("repo");
+  install(repo, { kit });
+  const file = path.join(repo, LOCK);
+  const lock = JSON.parse(fs.readFileSync(file, "utf8"));
+  delete lock.flow;
+  fs.writeFileSync(file, JSON.stringify(lock, null, 2) + "\n");
+
+  const r = sync(repo, { kit });
+  assert.equal(r.flow, "landing");
+  assert.ok(!fs.existsSync(path.join(repo, "DESIGN.md")), "and it does not grow the new kit's template");
+});
+
+test("check reports against the project's flow", () => {
+  const kit = fakeKitWithFlows(), repo = tmp("repo");
+  install(repo, { kit, flow: "new-site" });
+  const r = check(repo, { kit });
+  assert.equal(r.flow, "new-site");
+  assert.deepEqual(r.missing, []);
+  assert.deepEqual(r.localEdits, []);
+});
+
+test("an unknown flow is refused rather than silently installing the wrong kit", () => {
+  const kit = fakeKitWithFlows(), repo = tmp("repo");
+  assert.throws(() => install(repo, { kit, flow: "nope" }), /unknown flow/);
+  assert.throws(() => flowFiles("nope", kit), /unknown flow/);
+});
+
+// ---------- new-site: a client from scratch ----------
+
+test("new-site creates the repo, installs the new kit, commits on main, ends on cms, never pushes", () => {
+  const kit = fakeKitWithFlows(), home = tmp("home");
+  // `gh repo view` must FAIL here: this verb creates the repo, so it has to not exist yet.
+  const run = fakeRun({ fail: ["gh repo view", "git diff --cached"] });
+  const r = newSiteProject("acme", { kit, home, run });
+
+  assert.equal(r.target, path.join(home, "thrio", "cms", "acme"));
+  assert.equal(r.repo, "Thrio/acme");
+  assert.equal(r.remote, "https://github.com/Thrio/acme.git");
+  assert.equal(r.branch, "cms");
+  assert.equal(r.flow, "new-site");
+  assert.equal(r.created, true);
+
+  assert.deepEqual(run.lines(), [
+    "gh --version",
+    "gh auth status",
+    "gh repo view Thrio/acme --json name",
+    "gh repo create Thrio/acme --private",
+    "git init -b main",
+    "git remote add origin https://github.com/Thrio/acme.git",
+    "npm ci --ignore-scripts",
+    "npx playwright install chromium",
+    "git add -A",
+    "git diff --cached --quiet",
+    `git commit -m New site from claude-cms ${kitVersion(kit)}`,
+    "git switch -c cms",
+  ], "every check first, then repo → folder → kit → tools → commit → branch");
+
+  assert.ok(!run.lines().some((l) => /\bpush\b/.test(l)), "new-site never pushes");
+  assert.ok(fs.existsSync(path.join(r.target, LOCK)), "install() ran");
+  assert.ok(fs.existsSync(path.join(r.target, "DESIGN.md")), "and DESIGN.md is waiting for /start-site");
+  assert.ok(fs.existsSync(path.join(r.target, "docs/design-flow.md")));
+  assert.match(fs.readFileSync(path.join(r.target, "CLAUDE.md"), "utf8"), /new site entrypoint/);
+
+  const inTools = run.calls.filter((c) => /^(npm ci|npx playwright)/.test(c.line));
+  assert.ok(inTools.every((c) => c.cwd === path.join(r.target, "tools")), "the tools install runs in tools/");
+});
+
+test("new-site stops before creating anything when a precondition fails", () => {
+  const kit = fakeKitWithFlows(), home = tmp("home");
+  const noRepo = (extra = []) => fakeRun({ fail: ["gh repo view", "git diff --cached", ...extra] });
+
+  assert.throws(() => newSiteProject("acme", { kit, home, run: fakeRun({ fail: ["gh --version"] }) }), /gh is not installed/);
+  assert.throws(() => newSiteProject("acme", { kit, home, run: fakeRun({ fail: ["gh auth"] }) }), /not authenticated/);
+  assert.throws(() => newSiteProject("", { kit, home, run: noRepo() }), /usage/);
+  assert.throws(() => newSiteProject("--force", { kit, home, run: noRepo() }), /not a repo name/);
+  assert.throws(() => newSiteProject("acme", { kit, home, dir: path.join(kit, "inner"), run: noRepo() }), /outside the kit/);
+
+  // The repo already exists: that is `new`'s job, not this one's.
+  const exists = fakeRun({ fail: ["git diff --cached"] });
+  assert.throws(() => newSiteProject("acme", { kit, home, run: exists }), /already exists/);
+  assert.ok(!exists.lines().some((l) => l.startsWith("gh repo create")), "and nothing was created before it stopped");
+
+  const busy = tmp("busy");
+  fs.writeFileSync(path.join(busy, "notes.txt"), "mine\n");
+  const busyRun = noRepo();
+  assert.throws(() => newSiteProject("acme", { kit, home, dir: busy, run: busyRun }), /not empty and is not a git repo/);
+  assert.ok(!busyRun.lines().some((l) => l.startsWith("gh repo create")));
+
+  const cloned = tmp("cloned");
+  fs.mkdirSync(path.join(cloned, ".git"), { recursive: true });
+  assert.throws(() => newSiteProject("acme", { kit, home, dir: cloned, run: noRepo() }), /already a git repo/);
 });
